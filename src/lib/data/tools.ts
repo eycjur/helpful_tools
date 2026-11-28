@@ -114,10 +114,10 @@ export const tools: Tool[] = [
 		category: '画像・メディア'
 	},
 	{
-		nameJa: '画像圧縮',
-		name: 'image-compress',
-		description: '画像を縮小・再圧縮してファイルサイズを削減します（複数枚対応）',
-		icon: 'mdi:image-size-select-small',
+		nameJa: 'メディア圧縮（画像・動画・音声）',
+		name: 'media-compress',
+		description: '画像・動画・音声のファイルサイズを圧縮レベルを選んで削減します',
+		icon: 'mdi:package-down',
 		category: '画像・メディア'
 	},
 	{
@@ -125,13 +125,6 @@ export const tools: Tool[] = [
 		name: 'image-metadata',
 		description: 'EXIF・C2PAメタデータを表示し、AI生成メタデータを検出・削除します',
 		icon: 'mdi:image-search',
-		category: '画像・メディア'
-	},
-	{
-		nameJa: '動画圧縮',
-		name: 'video-compressor',
-		description: '動画ファイルのサイズを圧縮してファイルサイズを削減します',
-		icon: 'mdi:video-box',
 		category: '画像・メディア'
 	},
 	{

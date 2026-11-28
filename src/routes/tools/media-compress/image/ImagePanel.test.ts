@@ -1,13 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
-import Page from './+page.svelte';
+import Page from '../+page.svelte';
 
 afterEach(() => {
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
 
-it('圧縮中にファイルを追加したら途中の結果を捨て、再実行で全ファイルを圧縮する', async () => {
+it('圧縮中の追加は断り、終わってから追加したファイルも含めて圧縮し直す', async () => {
 	vi.stubGlobal(
 		'URL',
 		class extends URL {
@@ -39,10 +39,14 @@ it('圧縮中にファイルを追加したら途中の結果を捨て、再実�
 	await waitFor(() => expect(toBlob).toHaveBeenCalledTimes(1));
 
 	await fireEvent.change(input, { target: { files: [image('b.jpg')] } });
+	expect(screen.getByRole('status').textContent).toContain('圧縮中のため追加できません');
 	finishFirst();
-	await Promise.resolve();
-	expect(screen.queryByRole('button', { name: 'ダウンロード' })).toBeNull();
+	await waitFor(() =>
+		expect(screen.getAllByRole('button', { name: 'ダウンロード' })).toHaveLength(1)
+	);
 
+	await fireEvent.change(input, { target: { files: [image('b.jpg')] } });
+	expect(screen.queryByRole('status')).toBeNull();
 	await fireEvent.click(screen.getByRole('button', { name: '画像を圧縮' }));
 	await waitFor(() =>
 		expect(screen.getAllByRole('button', { name: 'ダウンロード' })).toHaveLength(2)

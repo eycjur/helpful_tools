@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
-import Page from './+page.svelte';
+import Page from '../+page.svelte';
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -78,6 +78,7 @@ it('draws the first decoded frame before starting the canvas stream', async () =
 	await fireEvent.change(container.querySelector('input[type="file"]')!, {
 		target: { files: [new File(['test'], 'movie.webm', { type: 'video/webm' })] }
 	});
+	await waitFor(() => expect(container.querySelector('video')).toBeTruthy());
 	await fireEvent.loadedMetadata(container.querySelector('video')!);
 	await fireEvent.click(screen.getByRole('button', { name: '動画を圧縮' }));
 	await waitFor(() => expect(events.slice(0, 4)).toEqual(['play', 'draw', 'capture', 'record']));

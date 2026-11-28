@@ -1,14 +1,10 @@
 <script lang="ts">
-	import { tools } from '$lib/data/tools';
-	import { formatVideoDuration } from '../_shared/video-duration';
-	import { isVideoFile, videoFileAccept } from '../_shared/video-file';
+	import { formatVideoDuration } from '../../_shared/video-duration';
 	import Icon from '@iconify/svelte';
 	import { onMount, onDestroy } from 'svelte';
 	import { fitShortEdge } from './video-size';
 	import { customFrom, resolveSettings, type LevelKey, type VideoCompressSettings } from './levels';
 	import CompressOptions from './CompressOptions.svelte';
-
-	const tool = tools.find((t) => t.name === 'video-compressor');
 
 	// 動画処理用の変数
 	let originalFile: File | null = null;
@@ -22,7 +18,6 @@
 	let hiddenCanvas: HTMLCanvasElement;
 	let isCompressing = false;
 	let compressionProgress = 0;
-	let dragOver = false;
 
 	// 圧縮設定。出力形式はブラウザが対応する形式から選ぶため、レベルとは別に持つ
 	let level: LevelKey | 'custom' = 'medium';
@@ -90,51 +85,16 @@
 
 	onDestroy(clearAll);
 
-	// ファイル処理
-	function handleFileSelect(e: Event) {
-		const input = e.target as HTMLInputElement;
-		if (input.files && input.files.length) {
-			processFile(input.files[0]);
-			input.value = '';
-		}
+	/** 親のページから、選ばれた動画ファイルを渡す（サイズの確認は acceptVideoSize() で済ませておく） */
+	export function add(files: File[]) {
+		processFile(files[0]);
 	}
 
-	function handleDrop(e: DragEvent) {
-		e.preventDefault();
-		dragOver = false;
-		if (e.dataTransfer?.files?.length) {
-			processFile(e.dataTransfer.files[0]);
-		}
+	export function isBusy() {
+		return isCompressing;
 	}
 
 	function processFile(file: File) {
-		if (!isVideoFile(file)) {
-			alert('動画ファイルを選択してください');
-			return;
-		}
-
-		// ファイルサイズ制限（2GB）
-		const FILE_SIZE_MAX_THRESHOLD = 2 * 1024 * 1024 * 1024; // 2GB
-		const FILE_SIZE_WARNING_THRESHOLD = 500 * 1024 * 1024; // 500MB
-
-		if (file.size > FILE_SIZE_MAX_THRESHOLD) {
-			alert(
-				`ファイルサイズが大きすぎます（${(file.size / 1024 / 1024 / 1024).toFixed(2)}GB）。${FILE_SIZE_MAX_THRESHOLD / 1024 / 1024 / 1024}GB以下のファイルを選択してください。`
-			);
-			return;
-		}
-
-		if (file.size >= FILE_SIZE_WARNING_THRESHOLD) {
-			const sizeMB = (file.size / 1024 / 1024).toFixed(0);
-			if (
-				!confirm(
-					`ファイルサイズが大きいため（${sizeMB}MB）、圧縮に時間がかかる場合があります。続行しますか？`
-				)
-			) {
-				return;
-			}
-		}
-
 		// 前回のファイルを削除
 		clearAll();
 
@@ -389,12 +349,7 @@
 	}
 </script>
 
-<div class="mx-auto max-w-6xl">
-	<div class="mb-6 flex items-center">
-		{#if tool?.icon}<Icon icon={tool.icon} class="mr-4 h-10 w-10" />{/if}
-		<h1 class="text-3xl font-bold">{tool?.nameJa}</h1>
-	</div>
-
+<div>
 	<!-- 圧縮設定 -->
 	<div class="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
 		<div class="rounded-lg border border-gray-200 bg-white p-4 lg:col-span-2">
@@ -439,53 +394,6 @@
 				{/if}
 			</div>
 		</div>
-	</div>
-
-	<!-- ファイル選択エリア -->
-	<div
-		role="button"
-		tabindex="0"
-		on:dragover|preventDefault={() => (dragOver = true)}
-		on:dragleave={() => (dragOver = false)}
-		on:drop={handleDrop}
-		on:click={() => document.getElementById('video-file-input')?.click()}
-		on:keydown={(e) => {
-			if (e.key === 'Enter' || e.key === ' ') {
-				e.preventDefault();
-				document.getElementById('video-file-input')?.click();
-			}
-		}}
-		class="mb-6 flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-8 text-center transition-all duration-300 hover:border-blue-400 hover:bg-blue-50 {dragOver
-			? 'scale-105 border-blue-400 bg-blue-50'
-			: 'border-gray-300 bg-gray-50'}"
-	>
-		<Icon
-			icon="mdi:video-plus"
-			class="mb-4 h-16 w-16 transition-colors {dragOver ? 'text-blue-500' : 'text-gray-400'}"
-		/>
-		<h3 class="mb-2 text-lg font-medium text-gray-700">
-			{dragOver ? '動画ファイルをここに放してください' : '動画ファイルを選択'}
-		</h3>
-		<p class="mb-4 text-sm text-gray-600">
-			ファイルをドラッグ&ドロップするか、クリックしてファイルを選択
-		</p>
-		<div class="flex flex-col items-center gap-3">
-			<button
-				type="button"
-				class="rounded-lg bg-blue-600 px-6 py-3 font-medium text-white transition-colors hover:bg-blue-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-			>
-				<Icon icon="mdi:folder-open" class="mr-2 inline h-5 w-5" />
-				ファイルを選択
-			</button>
-			<p class="text-xs text-gray-500">対応形式: MP4、WebMなど、ブラウザーで再生できる動画</p>
-		</div>
-		<input
-			id="video-file-input"
-			type="file"
-			accept={videoFileAccept}
-			on:change={handleFileSelect}
-			class="hidden"
-		/>
 	</div>
 
 	<!-- 想定容量表示 -->

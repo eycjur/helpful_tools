@@ -1,23 +1,12 @@
 <script lang="ts">
-	import {
-		customFrom,
-		LEVEL_KEYS,
-		LEVELS,
-		type LevelKey,
-		type VideoCompressSettings
-	} from './levels';
+	import LevelPicker from '../LevelPicker.svelte';
+	import { customFrom, LEVELS, type LevelKey, type VideoCompressSettings } from './levels';
 
 	let {
 		level = $bindable(),
 		custom = $bindable(),
 		disabled = false
 	}: { level: LevelKey | 'custom'; custom: VideoCompressSettings; disabled?: boolean } = $props();
-
-	/** カスタムを開いたときは、直前に選んでいたレベルの設定を初期値にする */
-	function selectLevel(next: LevelKey | 'custom') {
-		if (next === 'custom' && level !== 'custom') custom = customFrom(level);
-		level = next;
-	}
 
 	const RESOLUTION_OPTIONS: { value: number | null; label: string }[] = [
 		{ value: null, label: '縮小しない' },
@@ -49,18 +38,12 @@
 	];
 </script>
 
-<fieldset class="space-y-1" {disabled}>
-	<legend class="mb-1 text-sm font-medium">圧縮レベル</legend>
-	{#each [...LEVEL_KEYS, 'custom' as const] as key (key)}
-		<label class="flex flex-wrap items-baseline gap-x-2 text-sm">
-			<input type="radio" name="level" checked={level === key} onchange={() => selectLevel(key)} />
-			<span>{key === 'custom' ? 'カスタム' : LEVELS[key].label}</span>
-			<span class="text-xs text-gray-600"
-				>{key === 'custom' ? '項目ごとに調整' : LEVELS[key].note}</span
-			>
-		</label>
-	{/each}
-</fieldset>
+<LevelPicker
+	levels={LEVELS}
+	bind:level
+	onCustom={(from) => (custom = customFrom(from))}
+	{disabled}
+/>
 
 {#if level === 'custom'}
 	<fieldset

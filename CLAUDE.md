@@ -6,12 +6,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 「困った時のツール集」は、日常的に使える便利ツール集のWebアプリケーションです。
 
-### 提供ツール（8カテゴリ、38ツール）
+### 提供ツール（8カテゴリ、37ツール）
 
 - **生成AI**: HTML/リッチテキスト → Markdown変換（AI活用）
 - **文字・テキスト処理**: 正規表現テスター、文字数カウンタ、HTML/URLエンコーダ、エンコード文字列デコーダ、記号検索
 - **データ変換**: 構造化データビューアー、Base64⇄画像変換、表の転置、Notion/LaTeX変換
-- **画像・メディア**: 画像形式変換、画像圧縮、画像メタデータ表示、PDFメタデータ・セキュリティ情報、動画圧縮、動画→音声変換、動画逆再生
+- **画像・メディア**: 画像形式変換、メディア圧縮（画像・動画・音声）、画像メタデータ表示、PDFメタデータ・セキュリティ情報、動画→音声変換、動画逆再生
 - **PDF操作**: PDF編集（結合・分割・ページ操作）、PDF圧縮
 - **QRコード**: 汎用QR、XプロフィールQR
 - **開発・比較ツール**: コード整形、Diffチェッカー、curlビルダー、クリップボード検査、Pythonコード解析、ULIDタイムスタンプ抽出、Unixtime変換、JWTデコーダ
@@ -229,7 +229,7 @@ src/routes/tools/pcap-analyzer/
 
 - ✅ **適切に管理されているツール**: json-formatter, pcap-analyzer, ctf-cipher, pdf-metadata, whois-lookup, string-decoder
 - ❌ **分割が必要なツール**: なし（800行以上のツールはすべて分割完了）
-- ℹ️ **800行未満で分割不要**: video-compressor (735行), diff-checker (671行), video-to-audio (654行), curl-builder (618行)
+- ℹ️ **800行未満で分割不要**: diff-checker (671行), video-to-audio (654行), curl-builder (618行)
 
 **ツール別分割推奨プラン**:
 
@@ -360,13 +360,6 @@ src/routes/tools/ctf-cipher/
 - **リソース解放**: `URL.createObjectURL`で作成したURLは使用後に`URL.revokeObjectURL`で解放。
 - **バッチ処理**: 大量画像はUIブロック回避のため、段階的にWeb Worker + OffscreenCanvas導入を検討。
 
-#### 画像圧縮（新規ツール）
-
-- **レベル定義**: `levels.ts`の`LEVELS`（弱・中・強・最大）は長辺の上限・品質・出力形式の組み合わせ。PDF圧縮と同じく`customFrom()`で直前のレベルを初期値にしてカスタム編集し、`resolveSettings()`で`<select>`の値を数値に揃える。
-- **再エンコード**: `compressImage()`が`createImageBitmap`（EXIFの向きを反映）で読み込み、Canvasで縮小して`toBlob`で書き出す。メタデータは残らない。JPEG出力は白で合成し、「元の形式のまま」でCanvasが書き出せない形式（GIF・BMP等）はPNGにする。ブラウザが指定形式で書き出せない場合（PNGで返る）はエラーにする。
-- **元のまま返す**: 結果が元のファイル以上なら元のファイルを返す（この場合はメタデータも残る）。
-- **複数ファイル**: 1枚ずつ順に処理し、ファイル追加・クリアで世代番号を進めて進行中の結果を捨てる。まとめてダウンロードは`fflate`の`zipSync`（level 0、画像は圧縮済みのため）で、`uniqueNames()`で重複名に番号を付ける。
-
 #### Pythonコード解析（新規ツール）
 
 - **Pyodide使用**: 専用WorkerからCDN上のPyodide (v0.25.0) を読み込む。
@@ -399,11 +392,31 @@ src/routes/tools/ctf-cipher/
 - **HTML文字参照**: ブラウザのHTML解析を使い、文字参照を1段だけデコードする。HTML/URLエンコーダと共通の処理を使う。
 - **Quoted-Printable**: UTF-8として復号し、形式名にも明記する。不正なバイト列はエラーにし、メールの文字セット指定は扱わない。
 
-#### 動画圧縮
+#### メディア圧縮（画像・動画・音声）
+
+- **構成**: `+page.svelte`がドロップされたファイルの種類を`media-kind.ts`の`pickFiles()`で判定し（最初の対応ファイルの種類に合わせ、画像はすべて・動画と音声は1つ目だけ）、`image/ImagePanel.svelte`・`video/VideoPanel.svelte`・`audio/AudioPanel.svelte`のいずれかを表示して`bind:this`経由で`add(files)`を呼ぶ。種類が変わるとパネルを作り直す（前の作業は破棄）。パネルの`isBusy()`が真の間は、作業を失わないよう追加・切り替えを断る。動画のサイズ確認（`acceptVideoSize()`、2GB超は不可・500MB以上は確認）も切り替え前に行う。
+- **レベル定義**: 各種類の`levels.ts`に`LEVELS`（弱・中・強・最大）を置き、PDF圧縮と同じく`customFrom()`で直前のレベルを初期値にしてカスタム編集し、`resolveSettings()`で`<select>`の値を数値に揃える。レベルのラジオボタンは共通の`LevelPicker.svelte`。
+- **元のまま返す**: どの種類も、結果が元のファイル以上なら元のファイルを返す。
+
+**画像**
+
+- **レベル**: 長辺の上限・品質・出力形式の組み合わせ。
+- **再エンコード**: `compressImage()`が`createImageBitmap`（EXIFの向きを反映）で読み込み、Canvasで縮小して`toBlob`で書き出す。メタデータは残らない。JPEG出力は白で合成し、「元の形式のまま」でCanvasが書き出せない形式（GIF・BMP等）はPNGにする。ブラウザが指定形式で書き出せない場合（PNGで返る）はエラーにする。
+- **メタデータ**: 小さくならず元のまま返した画像にはメタデータが残る（UIにも表示）。
+- **複数ファイル**: 1枚ずつ順に処理し、クリアで世代番号を進めて進行中の結果を捨てる。まとめてダウンロードは`fflate`の`zipSync`（level 0、画像は圧縮済みのため）で、`uniqueNames()`で重複名に番号を付ける。
+
+**動画**
 
 - **方式**: 元動画を再生しながらCanvasに描き、`captureStream()`と`MediaRecorder`で録画し直す。処理時間は動画の長さと同じ程度かかる。
-- **レベル定義**: `levels.ts`の`LEVELS`（弱・中・強・最大）は短辺の上限（720p等）・映像/音声ビットレートの組み合わせ。カスタム編集はPDF圧縮・画像圧縮と同じ`customFrom()`/`resolveSettings()`。出力形式はブラウザの対応状況で選択肢が決まるため、レベルとは別に選ぶ。
+- **レベル**: 短辺の上限（720p等）・映像/音声ビットレートの組み合わせ。出力形式はブラウザの対応状況で選択肢が決まるため、レベルとは別に選ぶ。
 - **解像度**: `fitShortEdge()`で短辺を上限に合わせる（縦長の動画でも720pは短辺720px、拡大はしない）。縮小時はH.264で録画に失敗するブラウザがあるため縦横とも偶数に丸める。
+
+**音声**
+
+- **FFmpeg.wasm**: 動画→音声変換と同じく`_shared/ffmpeg-core.ts`でコアをCDNから読み込む（パネル表示時）。出力はMP3（libmp3lame）とAAC（M4A）。エンコード失敗後はWASMの状態が壊れうるため、FFmpegを作り直す。
+- **引数の検証**: `buildArgs()`は形式・ビットレート・サンプルレートを選択肢（`BITRATES`・`SAMPLE_RATES`）に含まれる値だけ受け付ける。`-vn`でカバー画像は含めず、タグは引き継ぐ。
+- **進捗**: FFmpegのログの`Duration:`と`time=`を`parseDuration()`/`parseTime()`で読んで計算する。
+- **サンプルレート**: レベルの弱〜強は元のまま。元が低いサンプルレート（22.05 kHz等）だとMP3は160 kbpsを超えられず失敗するため、エラーメッセージでサンプルレートの指定を案内する。
 
 #### 動画→音声変換（新規ツール）
 

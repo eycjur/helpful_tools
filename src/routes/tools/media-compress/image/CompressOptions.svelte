@@ -1,7 +1,7 @@
 <script lang="ts">
+	import LevelPicker from '../LevelPicker.svelte';
 	import {
 		customFrom,
-		LEVEL_KEYS,
 		LEVELS,
 		type ImageCompressSettings,
 		type LevelKey,
@@ -12,12 +12,6 @@
 		level = $bindable(),
 		custom = $bindable()
 	}: { level: LevelKey | 'custom'; custom: ImageCompressSettings } = $props();
-
-	/** カスタムを開いたときは、直前に選んでいたレベルの設定を初期値にする */
-	function selectLevel(next: LevelKey | 'custom') {
-		if (next === 'custom' && level !== 'custom') custom = customFrom(level);
-		level = next;
-	}
 
 	const LONG_EDGE_OPTIONS: { value: number | null; label: string }[] = [
 		{ value: null, label: '縮小しない' },
@@ -44,18 +38,7 @@
 	];
 </script>
 
-<fieldset class="space-y-1">
-	<legend class="mb-1 text-sm font-medium">圧縮レベル</legend>
-	{#each [...LEVEL_KEYS, 'custom' as const] as key (key)}
-		<label class="flex flex-wrap items-baseline gap-x-2 text-sm">
-			<input type="radio" name="level" checked={level === key} onchange={() => selectLevel(key)} />
-			<span>{key === 'custom' ? 'カスタム' : LEVELS[key].label}</span>
-			<span class="text-xs text-gray-600"
-				>{key === 'custom' ? '項目ごとに調整' : LEVELS[key].note}</span
-			>
-		</label>
-	{/each}
-</fieldset>
+<LevelPicker levels={LEVELS} bind:level onCustom={(from) => (custom = customFrom(from))} />
 
 {#if level === 'custom'}
 	<div class="mt-3 flex flex-wrap gap-4 rounded border border-gray-200 bg-gray-50 p-3">
