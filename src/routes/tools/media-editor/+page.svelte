@@ -326,7 +326,7 @@
 		}
 	}
 
-	function setAudio(id: number, change: Partial<AudioSetting>) {
+	function setAudio(id: number, change: Partial<AudioSetting>, immediate = false) {
 		const m = live(id);
 		if (!m) return;
 		const before = m.audio;
@@ -334,9 +334,14 @@
 		revokeResult();
 		// 倍率は再生しながらかけるので、倍率だけの変更では処理後の音を作り直さない
 		if (sameAudio(before, m.audio)) return;
-		// 試聴とプレビューに使う、処理後の音をバックグラウンドで作る。選択肢を続けて試すときに
-		// 途中の設定まで処理しないよう、最後の変更から少し待ってから始める
+		// 試聴とプレビューに使う、処理後の音をバックグラウンドで作る。詳細の選択肢を続けて試すときに
+		// 途中の設定まで処理しないよう、最後の変更から少し待ってから始める（段階を選んだときはすぐ始める）
 		clearTimeout(previewTimers[id]);
+		if (immediate) {
+			delete previewTimers[id];
+			if (needsProcessing(m.audio)) void makePreview(id);
+			return;
+		}
 		previewTimers[id] = setTimeout(() => {
 			delete previewTimers[id];
 			const current = live(id);
@@ -728,7 +733,7 @@
 						<MaterialCard
 							{material}
 							disabled={isExporting}
-							onAudio={(change) => setAudio(material.id, change)}
+							onAudio={(change, immediate) => setAudio(material.id, change, immediate)}
 							onVideo={(change) => setVideo(material.id, change)}
 							onAddSound={() => addSound(material.id)}
 							onPreview={() => makePreview(material.id)}

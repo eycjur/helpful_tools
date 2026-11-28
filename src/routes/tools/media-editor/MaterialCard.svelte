@@ -26,6 +26,7 @@
 	import Waveform from './Waveform.svelte';
 	import RichSelect from './RichSelect.svelte';
 	import { setPlaybackGain } from './playback-gain';
+	import { claimPlayback, releasePlayback } from './exclusive-playback';
 
 	let {
 		material,
@@ -39,7 +40,8 @@
 	}: {
 		material: Material;
 		disabled?: boolean;
-		onAudio: (change: Partial<AudioSetting>) => void;
+		/** immediate なら、処理後の音を待たずにすぐ作り始める（段階を選んだとき） */
+		onAudio: (change: Partial<AudioSetting>, immediate?: boolean) => void;
 		onVideo: (change: Partial<VideoSetting>) => void;
 		/** 処理後の音を作り直す（失敗したとき） */
 		onPreview: () => void;
@@ -115,6 +117,9 @@
 	$effect(() => {
 		if (audio) setPlaybackGain(audio, material.audio.gain);
 	});
+
+	/** ほかの再生が始まったときに、この素材の試聴を止める */
+	const pauseListen = () => audio?.pause();
 
 	function toggleListen() {
 		if (!audio) return;
@@ -214,8 +219,14 @@
 				<audio
 					bind:this={audio}
 					preload="metadata"
-					onplay={() => (listening = true)}
-					onpause={() => (listening = false)}
+					onplay={() => {
+						listening = true;
+						claimPlayback(pauseListen);
+					}}
+					onpause={() => {
+						listening = false;
+						releasePlayback(pauseListen);
+					}}
 					ontimeupdate={() => (time = audio?.currentTime ?? 0)}
 					class="hidden"
 				></audio>
@@ -267,12 +278,15 @@
 						onchange={(key) => {
 							const next = PROCESSING_LEVELS[key as ProcessingLevel];
 							// ゲートは段階に含めないので、段階を選んだら外す
-							onAudio({
-								denoise: next.denoise,
-								voice: next.voice,
-								highpass: next.highpass,
-								gate: false
-							});
+							onAudio(
+								{
+									denoise: next.denoise,
+									voice: next.voice,
+									highpass: next.highpass,
+									gate: false
+								},
+								true
+							);
 						}}
 					/>
 				</span>

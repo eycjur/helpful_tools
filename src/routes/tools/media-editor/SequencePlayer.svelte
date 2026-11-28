@@ -5,6 +5,7 @@
 	import { clipOffsets, locate, totalLength, type Clip } from './sequence';
 	import { orientStyle, processedAudioUrl, type Material } from './types';
 	import { resumePlayback, setPlaybackGain } from './playback-gain';
+	import { claimPlayback, releasePlayback } from './exclusive-playback';
 
 	let {
 		kind,
@@ -134,7 +135,11 @@
 		});
 	});
 
+	/** ほかの再生が始まったときに、このプレビューを止める */
+	const stopSelf = () => stop();
+
 	function stop() {
+		releasePlayback(stopSelf);
 		clearInterval(timer);
 		media?.pause();
 		dub?.pause();
@@ -222,6 +227,7 @@
 
 	async function play() {
 		if (!clips.length) return;
+		claimPlayback(stopSelf);
 		// Safari では、再生ボタンの操作の中で同期的に動かさないと Web Audio が止まったままになる
 		resumePlayback();
 		const start = playhead >= total - 0.01 ? 0 : playhead;

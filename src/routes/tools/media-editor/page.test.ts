@@ -229,7 +229,7 @@ it('無音カットで区間を追加し、元に戻す・やり直し・キー�
 	);
 });
 
-it('設定を続けて変えたときは、最後の設定だけで処理後の音を作る', async () => {
+it('詳細を続けて変えたときは最後の設定だけで作り、段階を選んだときはすぐ作る', async () => {
 	vi.stubGlobal(
 		'URL',
 		class extends URL {
@@ -251,17 +251,26 @@ it('設定を続けて変えたときは、最後の設定だけで処理後の�
 	});
 	await screen.findByRole('button', { name: /区間 1: a\.wav/ });
 	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Uint8Array([9]))));
-	const level = screen.getByLabelText('音の処理');
+
+	// 詳細の選択肢を続けて変えたときは、最後の変更から少し待って1回だけ作る
+	const denoise = screen.getByLabelText('ノイズ低減');
 	for (const value of ['low', 'medium', 'high'])
-		await fireEvent.change(level, { target: { value } });
+		await fireEvent.change(denoise, { target: { value } });
 	await screen.findByText('処理済み', {}, { timeout: 3000 });
 	expect(previewExec).toHaveBeenCalledTimes(1);
-	// 「強」はノイズ低減・話し声強調（どちらも強）・低音カットを一式で設定する（ゲートは含めない）
-	const filter = previewExec.mock.calls[0][0][previewExec.mock.calls[0][0].indexOf('-af') + 1];
-	expect(filter).toBe('highpass=f=80,afftdn=nr=24:nf=-50:tn=1,arnndn=m=rnnoise.rnnn:mix=1');
+	const filterOf = (call: number) => {
+		const args = previewExec.mock.calls[call][0] as string[];
+		return args[args.indexOf('-af') + 1];
+	};
+	expect(filterOf(0)).toBe('afftdn=nr=24:nf=-50:tn=1');
+
+	// 段階を選んだときは待たずにすぐ作る。「強」はノイズ低減・話し声強調（どちらも強）・低音カット（ゲートは含めない）
+	await fireEvent.change(screen.getByLabelText('音の処理'), { target: { value: 'high' } });
+	await vi.waitFor(() => expect(previewExec).toHaveBeenCalledTimes(2), { timeout: 500 });
+	expect(filterOf(1)).toBe('highpass=f=80,afftdn=nr=24:nf=-50:tn=1,arnndn=m=rnnoise.rnnn:mix=1');
 
 	// 倍率だけを変えても作り直さない（再生しながらかける）
 	await fireEvent.change(screen.getByLabelText('音量'), { target: { value: '4' } });
 	await new Promise((resolve) => setTimeout(resolve, 1000));
-	expect(previewExec).toHaveBeenCalledTimes(1);
+	expect(previewExec).toHaveBeenCalledTimes(2);
 });
