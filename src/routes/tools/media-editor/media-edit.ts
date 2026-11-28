@@ -6,7 +6,7 @@ import { parseDuration } from '../_shared/ffmpeg-log';
 export type MediaKind = 'audio' | 'video';
 export type AudioFormat = 'mp3' | 'm4a' | 'wav';
 export type VideoFormat = 'mp4' | 'mov' | 'mkv' | 'webm' | 'avi';
-export type NoiseMethod = 'none' | 'fft' | 'rnnoise';
+export type NoiseMethod = 'none' | 'fft' | 'rnnoise' | 'both';
 export type NoiseStrength = 'low' | 'medium' | 'high';
 
 /** FFmpeg の仮想ファイルシステムに書き込む RNNoise のモデルの名前 */
@@ -21,8 +21,17 @@ export const NOISE_METHODS: Record<NoiseMethod, { label: string; note: string }>
 	rnnoise: {
 		label: '話し声を聞き取りやすくする（RNNoise）',
 		note: '会議や講義の録音向け。キーボードの音や周りの雑音も減らすが、音楽には向かない'
+	},
+	both: {
+		label: '両方（一定のノイズを減らしてから話し声を聞き取りやすくする）',
+		note: 'エアコンなどの音が大きい録音の話し声向け。処理は少し重く、音楽には向かない'
 	}
 };
+
+/** RNNoise のモデルが必要な方式か */
+export function usesRnnoise(method: NoiseMethod): boolean {
+	return method === 'rnnoise' || method === 'both';
+}
 
 export const NOISE_STRENGTHS: Record<NoiseStrength, string> = {
 	low: '弱',
@@ -207,8 +216,12 @@ export type OutputPlan =
 export function noiseFilter({ method, strength }: NoiseSetting): string {
 	if (!Object.hasOwn(NOISE_STRENGTHS, strength)) throw new Error('無効な強さです');
 	if (method === 'none') return 'anull';
-	if (method === 'fft') return `afftdn=nr=${FFT_REDUCTION[strength]}:nf=-50:tn=1`;
-	if (method === 'rnnoise') return `arnndn=m=${RNNOISE_MODEL}:mix=${RNNOISE_MIX[strength]}`;
+	const fft = `afftdn=nr=${FFT_REDUCTION[strength]}:nf=-50:tn=1`;
+	const rnnoise = `arnndn=m=${RNNOISE_MODEL}:mix=${RNNOISE_MIX[strength]}`;
+	if (method === 'fft') return fft;
+	if (method === 'rnnoise') return rnnoise;
+	// 一定のノイズを先に除くと、RNNoise が話し声とそれ以外を分けやすくなる
+	if (method === 'both') return `${fft},${rnnoise}`;
 	throw new Error('無効なノイズ軽減の方式です');
 }
 

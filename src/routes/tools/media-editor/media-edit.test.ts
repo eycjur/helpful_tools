@@ -4,6 +4,8 @@ import {
 	buildPreviewArgs,
 	canCopyVideo,
 	defaultFormat,
+	noiseFilter,
+	usesRnnoise,
 	formatTime,
 	outputName,
 	parseProbe,
@@ -216,6 +218,17 @@ describe('buildEditArgs（動画）', () => {
 		expect(filterOf(args)).toMatch(/concat=n=2:v=1:a=0\[vout\]$/);
 		expect(args).not.toContain('[aout]');
 		expect(args).toEqual(expect.arrayContaining(['mpeg4']));
+	});
+});
+
+describe('noiseFilter', () => {
+	it('両方を選ぶと afftdn の後に arnndn をかけ、どちらも RNNoise のモデルが必要か判定できる', () => {
+		expect(noiseFilter({ method: 'both', strength: 'high' })).toBe(
+			'afftdn=nr=24:nf=-50:tn=1,arnndn=m=rnnoise.rnnn:mix=1'
+		);
+		expect(usesRnnoise('both')).toBe(true);
+		expect(usesRnnoise('rnnoise')).toBe(true);
+		expect(usesRnnoise('fft')).toBe(false);
 	});
 });
 

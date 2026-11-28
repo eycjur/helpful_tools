@@ -17,6 +17,7 @@
 		outputName,
 		parseProbe,
 		RNNOISE_MODEL,
+		usesRnnoise,
 		VIDEO_OUTPUT,
 		type AudioFormat,
 		type MediaKind,
@@ -134,7 +135,7 @@
 
 	/** RNNoise を使うときだけ、モデルを FFmpeg に書き込む */
 	async function prepareNoise(ctx: RunContext, noises: NoiseSetting[]) {
-		if (noises.some((n) => n.method === 'rnnoise'))
+		if (noises.some((n) => usesRnnoise(n.method)))
 			await ctx.writeFile(RNNOISE_MODEL, await loadModel());
 	}
 
