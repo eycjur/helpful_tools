@@ -12,11 +12,12 @@ export type NoiseStrength = 'low' | 'medium' | 'high';
 /** FFmpeg の仮想ファイルシステムに書き込む RNNoise のモデルの名前 */
 export const RNNOISE_MODEL = 'rnnoise.rnnn';
 
-export const NOISE_METHODS: Record<NoiseMethod, { label: string }> = {
-	none: { label: 'なし' },
-	fft: { label: 'ノイズ低減（鳴り続ける音）' },
-	rnnoise: { label: '話し声強調（音楽には不向き）' },
-	both: { label: 'ノイズ低減＋話し声強調' }
+/** 選択肢の名前と、開いたリストにだけ出す補足 */
+export const NOISE_METHODS: Record<NoiseMethod, { label: string; description: string }> = {
+	none: { label: 'なし', description: 'ノイズ軽減をしない' },
+	fft: { label: 'ノイズ低減', description: 'エアコン・ファンなど鳴り続ける音を減らす' },
+	rnnoise: { label: '話し声強調', description: '声以外の音を減らす。音楽には向かない' },
+	both: { label: 'ノイズ低減＋話し声強調', description: '鳴り続ける音を減らしてから声を強調する' }
 };
 
 /** RNNoise のモデルが必要な方式か */
@@ -223,29 +224,33 @@ export type ProcessingLevel = 'none' | 'low' | 'medium' | 'high';
 
 export const PROCESSING_LEVELS: Record<
 	ProcessingLevel,
-	{ label: string; noise: NoiseSetting; highpass: boolean; gate: boolean }
+	{ label: string; description: string; noise: NoiseSetting; highpass: boolean; gate: boolean }
 > = {
+	// description は開いたリストにだけ出す、処理の内容の補足
 	none: {
 		label: 'なし',
+		description: '処理しない',
 		noise: { method: 'none', strength: 'medium' },
 		highpass: false,
 		gate: false
 	},
-	// 選択肢の中で処理の内容が分かるよう、括弧で添える（<select> の選択肢には1行の文字しか出せない）
 	low: {
-		label: '弱（ノイズ低減）',
+		label: '弱',
+		description: 'ノイズ低減',
 		noise: { method: 'fft', strength: 'low' },
 		highpass: false,
 		gate: false
 	},
 	medium: {
-		label: '中（ノイズ低減・話し声強調・低音カット）',
+		label: '中',
+		description: 'ノイズ低減・話し声強調・低音カット（話し声向け）',
 		noise: { method: 'both', strength: 'medium' },
 		highpass: true,
 		gate: false
 	},
 	high: {
-		label: '強（中＋合間の雑音除去）',
+		label: '強',
+		description: '中＋合間の雑音除去。声が不自然になることがある',
 		noise: { method: 'both', strength: 'high' },
 		highpass: true,
 		gate: true

@@ -26,6 +26,7 @@
 		type Material
 	} from './types';
 	import Waveform from './Waveform.svelte';
+	import RichSelect from './RichSelect.svelte';
 	import { setPlaybackGain } from './playback-gain';
 
 	let {
@@ -56,6 +57,22 @@
 	const hasVideo = $derived(material.probe?.videoCodec != null);
 	const processing = $derived(needsProcessing(material.audio));
 	const level = $derived(processingLevelOf(material.audio));
+	const levelOptions = $derived([
+		...Object.entries(PROCESSING_LEVELS).map(([key, item]) => ({
+			value: key,
+			label: item.label,
+			description: item.description
+		})),
+		// 詳細で個別に変えたときだけ、選べない「カスタム」を出して今の状態を示す
+		...(level === 'custom'
+			? [{ value: 'custom', label: 'カスタム', description: '詳細で個別に設定', disabled: true }]
+			: [])
+	]);
+	const methodOptions = Object.entries(NOISE_METHODS).map(([key, item]) => ({
+		value: key,
+		label: item.label,
+		description: item.description
+	}));
 	/** 素材の試聴に流す音。処理後の音があればそれ、なければ元の音 */
 	const listenUrl = $derived(processedAudioUrl(material) ?? material.url);
 	const showsProcessed = $derived(
@@ -249,25 +266,19 @@
 
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
 			{#if hasAudio}
-				<label class="flex items-center gap-1">
-					<span class="text-gray-700">音の処理</span>
-					<select
+				<span class="flex items-center gap-1">
+					<label for="audio-level-{material.id}" class="text-gray-700">音の処理</label>
+					<RichSelect
+						id="audio-level-{material.id}"
 						value={level}
-						onchange={(e) => {
-							const next = PROCESSING_LEVELS[value(e) as ProcessingLevel];
+						{disabled}
+						options={levelOptions}
+						onchange={(key) => {
+							const next = PROCESSING_LEVELS[key as ProcessingLevel];
 							onAudio({ noise: { ...next.noise }, highpass: next.highpass, gate: next.gate });
 						}}
-						{disabled}
-						class="rounded border border-gray-300 px-1 py-0.5"
-					>
-						{#each Object.entries(PROCESSING_LEVELS) as [key, item] (key)}
-							<option value={key}>{item.label}</option>
-						{/each}
-						{#if level === 'custom'}
-							<option value="custom" disabled>カスタム</option>
-						{/if}
-					</select>
-				</label>
+					/>
+				</span>
 				<label class="flex items-center gap-1">
 					<span class="text-gray-700">音量</span>
 					<select
@@ -304,20 +315,17 @@
 			>
 			<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded bg-gray-50 p-2">
 				{#if hasAudio}
-					<label class="flex items-center gap-1">
-						<span class="text-gray-700">ノイズ軽減</span>
-						<select
+					<span class="flex items-center gap-1">
+						<label for="noise-method-{material.id}" class="text-gray-700">ノイズ軽減</label>
+						<RichSelect
+							id="noise-method-{material.id}"
 							value={material.audio.noise.method}
-							onchange={(e) =>
-								onAudio({ noise: { ...material.audio.noise, method: value(e) as NoiseMethod } })}
 							{disabled}
-							class="rounded border border-gray-300 bg-white px-1 py-0.5"
-						>
-							{#each Object.entries(NOISE_METHODS) as [key, method] (key)}
-								<option value={key}>{method.label}</option>
-							{/each}
-						</select>
-					</label>
+							options={methodOptions}
+							onchange={(method) =>
+								onAudio({ noise: { ...material.audio.noise, method: method as NoiseMethod } })}
+						/>
+					</span>
 					{#if material.audio.noise.method !== 'none'}
 						<label class="flex items-center gap-1">
 							<span class="text-gray-700">強さ</span>

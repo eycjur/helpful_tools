@@ -247,7 +247,6 @@
 
 <div class="rounded-lg border border-gray-200 bg-white p-3">
 	{#if kind === 'video'}
-		<!-- svelte-ignore a11y_media_has_caption -->
 		<div class="mb-2 overflow-hidden rounded bg-black">
 			<video
 				bind:this={media}
