@@ -81,6 +81,8 @@
 	let nextId = 0;
 	let audioFormat = $state<AudioFormat>('mp3');
 	let videoFormat = $state<VideoFormat>('mp4');
+	/** 結合した後の全体の音量を揃える */
+	let normalize = $state(false);
 	let isExporting = $state(false);
 	let cancelled = false;
 	let progress = $state(0);
@@ -506,8 +508,8 @@
 		const format = currentKind === 'video' ? videoFormat : audioFormat;
 		const plan =
 			currentKind === 'video'
-				? { kind: 'video' as const, format: videoFormat }
-				: { kind: 'audio' as const, format: audioFormat };
+				? { kind: 'video' as const, format: videoFormat, normalize }
+				: { kind: 'audio' as const, format: audioFormat, normalize };
 		const firstName = parts[0]?.file.name ?? 'media';
 		isExporting = true;
 		progress = 0;
@@ -874,6 +876,13 @@
 					</select>
 				{/if}
 			</div>
+			<label
+				class="flex items-center gap-1 text-sm"
+				title="結合した後の全体の音量を一定の大きさ（-16 LUFS）に揃えます。プレビューには反映されず、書き出し時にかかります"
+			>
+				<input type="checkbox" bind:checked={normalize} disabled={isExporting} />
+				全体の音量を揃える
+			</label>
 			{#if kind === 'video'}
 				<p class="max-w-md flex-1 text-xs text-gray-600">
 					区間が1つで素材の先頭から始まり、元の映像をそのまま入れられる形式なら映像は再エンコードしません。それ以外は再エンコードするため、動画の長さの数倍の時間がかかることがあります。大きさとフレームレートは最初の区間に揃えます。

@@ -260,19 +260,10 @@ describe('audioFilter', () => {
 		expect(audioFilter(audio({ noise: { method: 'fft', strength: 'low' }, gain: 0.5 }))).toBe(
 			'afftdn=nr=6:nf=-50:tn=1,volume=0.5'
 		);
-		// 低音カット → ノイズ軽減 → 音量を揃える（48 kHz に戻す）→ 倍率 の順
+		// 低音カット → ノイズ軽減 → 倍率 の順
 		expect(
-			audioFilter(
-				audio({
-					noise: { method: 'fft', strength: 'low' },
-					gain: 2,
-					highpass: true,
-					normalize: true
-				})
-			)
-		).toBe(
-			'highpass=f=80,afftdn=nr=6:nf=-50:tn=1,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000,volume=2'
-		);
+			audioFilter(audio({ noise: { method: 'fft', strength: 'low' }, gain: 2, highpass: true }))
+		).toBe('highpass=f=80,afftdn=nr=6:nf=-50:tn=1,volume=2');
 		expect(() => audioFilter(audio({ gain: 10 }))).toThrow('無効な音量');
 		const args = buildEditArgs(
 			[segment('a.wav', audioProbe, 0, 10, none, 3), segment('b.wav', audioProbe)],
@@ -321,6 +312,38 @@ describe('フェードと映像の向き', () => {
 			'[0:v:0]transpose=1,hflip,scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,fade=t=out:st=29.000:d=1.000[v0]'
 		);
 		expect(filter).toContain('[0:a:0]afade=t=out:st=29.000:d=1.000[a0]');
+	});
+});
+
+describe('全体の音量を揃える', () => {
+	const norm = 'loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo';
+
+	it('結合した後の全体に1回だけ loudnorm をかける', () => {
+		const audioArgs = buildEditArgs(
+			[segment('a.wav', audioProbe, 0, 10, none, 2), segment('b.wav', audioProbe)],
+			{ kind: 'audio', format: 'mp3', normalize: true },
+			'o.mp3'
+		);
+		expect(filterOf(audioArgs)).toBe(
+			`[0:a:0]volume=2[a0];[1:a:0]anull[a1];[a0][a1]concat=n=2:v=0:a=1,${norm}[aout]`
+		);
+		const videoArgs = buildEditArgs(
+			[segment('a.mp4', videoProbe), segment('b.mp4', videoProbe)],
+			{ kind: 'video', format: 'mp4', normalize: true },
+			'o.mp4'
+		);
+		expect(filterOf(videoArgs)).toContain(`concat=n=2:v=1:a=1[vout][acat];[acat]${norm}[aout]`);
+		expect(videoArgs).toEqual(expect.arrayContaining(['-map', '[aout]']));
+	});
+
+	it('映像をコピーするときも音声だけに揃える処理をかける', () => {
+		const args = buildEditArgs(
+			[segment('a.mp4', videoProbe)],
+			{ kind: 'video', format: 'mp4', normalize: true },
+			'o.mp4'
+		);
+		expect(args).toEqual(expect.arrayContaining(['-c:v', 'copy', '-map', '[aout]']));
+		expect(filterOf(args)).toBe(`[0:a:0]anull[a0];[a0]${norm}[aout]`);
 	});
 });
 

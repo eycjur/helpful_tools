@@ -21,15 +21,14 @@ describe('処理後の音と音量のグラフ', () => {
 		expect(processedAudioUrl(makeMaterial({ preview: null }))).toBeNull();
 	});
 
-	it('音量の倍率・低音カット・音量を揃えるだけでも処理後の音を作る', () => {
+	it('音量の倍率・低音カットだけでも処理後の音を作る', () => {
 		expect(needsProcessing(DEFAULT_AUDIO)).toBe(false);
 		expect(needsProcessing({ ...DEFAULT_AUDIO, gain: 2 })).toBe(true);
 		expect(needsProcessing({ ...DEFAULT_AUDIO, highpass: true })).toBe(true);
-		expect(needsProcessing({ ...DEFAULT_AUDIO, normalize: true })).toBe(true);
-		const audio = { ...DEFAULT_AUDIO, normalize: true };
+		const audio = { ...DEFAULT_AUDIO, highpass: true };
 		expect(
-			processedAudioUrl(makeMaterial({ audio, preview: { url: 'blob:n', audio, levels: null } }))
-		).toBe('blob:n');
+			processedAudioUrl(makeMaterial({ audio, preview: { url: 'blob:h', audio, levels: null } }))
+		).toBe('blob:h');
 	});
 
 	it('音量のグラフは、いまの設定で処理した音の音量があればそれを使う', () => {

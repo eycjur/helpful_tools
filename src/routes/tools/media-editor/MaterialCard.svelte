@@ -294,15 +294,6 @@
 					/>
 					<span class="text-gray-700">低音カット</span>
 				</label>
-				<label class="flex items-center gap-1" title="音量を一定の大きさ（-16 LUFS）に揃えます">
-					<input
-						type="checkbox"
-						checked={material.audio.normalize}
-						onchange={(e) => onAudio({ normalize: (e.currentTarget as HTMLInputElement).checked })}
-						{disabled}
-					/>
-					<span class="text-gray-700">音量を揃える</span>
-				</label>
 			{/if}
 			{#if hasVideo}
 				<label class="flex items-center gap-1">

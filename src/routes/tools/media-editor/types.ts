@@ -29,14 +29,13 @@ export function sameAudio(a: AudioSetting, b: AudioSetting): boolean {
 		a.noise.method === b.noise.method &&
 		a.noise.strength === b.noise.strength &&
 		a.gain === b.gain &&
-		a.highpass === b.highpass &&
-		a.normalize === b.normalize
+		a.highpass === b.highpass
 	);
 }
 
 /** 音の処理をする（処理後の音を作る必要がある）か */
 export function needsProcessing(audio: AudioSetting): boolean {
-	return audio.noise.method !== 'none' || audio.gain !== 1 || audio.highpass || audio.normalize;
+	return audio.noise.method !== 'none' || audio.gain !== 1 || audio.highpass;
 }
 
 /** 処理後の音が、いまの設定で作ったものか */

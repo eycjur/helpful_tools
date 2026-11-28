@@ -215,4 +215,14 @@ it('無音カットで区間を追加し、元に戻す・やり直し・キー�
 	await fireEvent.keyDown(window, { key: 'ArrowRight', shiftKey: true });
 	await fireEvent.keyDown(window, { key: 'ArrowRight' });
 	expect(screen.getByText(/再生位置 0:01\.1/)).toBeTruthy();
+
+	// 全体の音量を揃えると、結合した後に1回だけ loudnorm をかけて書き出す
+	exportExec.mockResolvedValue(0);
+	await fireEvent.click(screen.getByLabelText('全体の音量を揃える'));
+	await fireEvent.click(screen.getByRole('button', { name: '書き出す' }));
+	await screen.findByRole('button', { name: 'ダウンロード' });
+	const args = exportExec.mock.calls.at(-1)![0] as string[];
+	expect(args[args.indexOf('-filter_complex') + 1]).toMatch(
+		/concat=n=3:v=0:a=1,loudnorm=I=-16:TP=-1\.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo\[aout\]$/
+	);
 });

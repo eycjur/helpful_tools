@@ -197,14 +197,12 @@ export const FADES = [0, 0.5, 1, 2];
 export type Rotation = 0 | 90 | 180 | 270;
 export const ROTATIONS: Rotation[] = [0, 90, 180, 270];
 
-/** 素材ごとの音の処理。ハイパス → ノイズ軽減 → 音量を揃える → 倍率 の順にかける */
+/** 素材ごとの音の処理。ハイパス → ノイズ軽減 → 倍率 の順にかける */
 export type AudioSetting = {
 	noise: NoiseSetting;
 	gain: number;
 	/** 80 Hz 未満の低い音（空調・机の振動など）を切る */
 	highpass: boolean;
-	/** 音量を一定の大きさ（-16 LUFS）に揃える */
-	normalize: boolean;
 };
 
 /** 素材ごとの映像の向き */
@@ -213,8 +211,7 @@ export type VideoSetting = { rotate: Rotation; flip: boolean };
 export const DEFAULT_AUDIO: AudioSetting = {
 	noise: { method: 'none', strength: 'medium' },
 	gain: 1,
-	highpass: false,
-	normalize: false
+	highpass: false
 };
 export const DEFAULT_VIDEO: VideoSetting = { rotate: 0, flip: false };
 
@@ -230,9 +227,16 @@ export type Segment = {
 	fadeOut: number;
 };
 
+/** 書き出しの設定。normalize なら結合した後の全体の音量を一定の大きさ（-16 LUFS）に揃える */
 export type OutputPlan =
-	| { kind: 'audio'; format: AudioFormat }
-	| { kind: 'video'; format: VideoFormat };
+	| { kind: 'audio'; format: AudioFormat; normalize?: boolean }
+	| { kind: 'video'; format: VideoFormat; normalize?: boolean };
+
+/**
+ * loudnorm は 192 kHz で出力するため 48 kHz に戻す。チャンネル数の違う素材を結合すると途中で配置が変わり、
+ * 指定しないと FFmpeg がフィルタを組み直せずに失敗するため、ステレオに揃える（5.1ch などはステレオになる）
+ */
+const NORMALIZE = 'loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo';
 
 /** ノイズ軽減のフィルタ。値は選択肢の中のものだけを受け付ける（任意の文字列をフィルタに入れない） */
 export function noiseFilter({ method, strength }: NoiseSetting): string {
@@ -254,9 +258,6 @@ export function audioFilter(setting: AudioSetting): string {
 	if (setting.highpass) filters.push('highpass=f=80');
 	const noise = noiseFilter(setting.noise);
 	if (noise !== 'anull') filters.push(noise);
-	// loudnorm は 192 kHz で出力するため、48 kHz に戻す（aresample だとチャンネル配置を決められず失敗することがある）
-	if (setting.normalize)
-		filters.push('loudnorm=I=-16:TP=-1.5:LRA=11', 'aformat=sample_rates=48000');
 	if (setting.gain !== 1) filters.push(`volume=${setting.gain}`);
 	return filters.length ? filters.join(',') : 'anull';
 }
@@ -364,7 +365,8 @@ export function buildEditArgs(segments: Segment[], plan: OutputPlan, output: str
 	if (plan.kind === 'audio') {
 		if (segments.some((s) => !s.probe.hasAudio)) throw new Error('音声を含まない素材があります');
 		const inputs = segments.map((_, i) => audioOf(i)).join('');
-		chains.push(n > 1 ? `${inputs}concat=n=${n}:v=0:a=1[aout]` : `${inputs}anull[aout]`);
+		const joined = n > 1 ? `concat=n=${n}:v=0:a=1` : 'anull';
+		chains.push(`${inputs}${joined}${plan.normalize ? `,${NORMALIZE}` : ''}[aout]`);
 		args.push('-filter_complex', chains.join(';'), '-map', '[aout]', '-vn');
 		args.push(...AUDIO_OUTPUT[plan.format].codecArgs, output);
 		return args;
@@ -381,7 +383,9 @@ export function buildEditArgs(segments: Segment[], plan: OutputPlan, output: str
 			args.push('-tag:v', 'hvc1');
 		if (segments[0].probe.hasAudio) {
 			const label = audioOf(0);
-			args.push('-filter_complex', chains.join(';'), '-map', label, ...out.audioArgs);
+			if (plan.normalize) chains.push(`${label}${NORMALIZE}[aout]`);
+			const mapped = plan.normalize ? '[aout]' : label;
+			args.push('-filter_complex', chains.join(';'), '-map', mapped, ...out.audioArgs);
 		} else {
 			args.push('-an');
 		}
@@ -424,8 +428,9 @@ export function buildEditArgs(segments: Segment[], plan: OutputPlan, output: str
 		}
 	});
 	chains.push(
-		`${concatInputs}concat=n=${n}:v=1:a=${withAudio ? 1 : 0}[vout]${withAudio ? '[aout]' : ''}`
+		`${concatInputs}concat=n=${n}:v=1:a=${withAudio ? 1 : 0}[vout]${withAudio ? (plan.normalize ? '[acat]' : '[aout]') : ''}`
 	);
+	if (withAudio && plan.normalize) chains.push(`[acat]${NORMALIZE}[aout]`);
 	args.push('-filter_complex', chains.join(';'), '-map', '[vout]');
 	if (withAudio) args.push('-map', '[aout]', ...out.audioArgs);
 	args.push(...out.videoArgs, ...out.extra, output);
