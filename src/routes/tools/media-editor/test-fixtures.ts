@@ -4,7 +4,8 @@ import type { Clip } from './sequence';
 import type { Material } from './types';
 
 export const RNNOISE_AUDIO: AudioSetting = {
-	noise: { method: 'rnnoise', strength: 'medium' },
+	denoise: 'off',
+	voice: 'medium',
 	gain: 1,
 	highpass: false,
 	gate: false

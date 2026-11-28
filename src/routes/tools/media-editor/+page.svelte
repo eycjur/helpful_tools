@@ -28,7 +28,6 @@
 		type AudioFormat,
 		type AudioSetting,
 		type MediaKind,
-		type NoiseSetting,
 		type Segment,
 		type VideoFormat,
 		type VideoSetting
@@ -168,9 +167,8 @@
 	}
 
 	/** RNNoise を使うときだけ、モデルを FFmpeg に書き込む */
-	async function prepareNoise(ctx: RunContext, noises: NoiseSetting[]) {
-		if (noises.some((n) => usesRnnoise(n.method)))
-			await ctx.writeFile(RNNOISE_MODEL, await loadModel());
+	async function prepareNoise(ctx: RunContext, audios: AudioSetting[]) {
+		if (audios.some(usesRnnoise)) await ctx.writeFile(RNNOISE_MODEL, await loadModel());
 	}
 
 	function addFiles(list: FileList | File[]) {
@@ -206,7 +204,7 @@
 				probe: null,
 				error: '',
 				levels: null,
-				audio: { ...DEFAULT_AUDIO, noise: { ...DEFAULT_AUDIO.noise } },
+				audio: { ...DEFAULT_AUDIO },
 				video: { ...DEFAULT_VIDEO },
 				detecting: false,
 				preview: null,
@@ -274,7 +272,7 @@
 	async function makePreview(id: number) {
 		const m = live(id);
 		if (!m || m.previewing) return;
-		const audio: AudioSetting = { ...m.audio, noise: { ...m.audio.noise } };
+		const audio: AudioSetting = { ...m.audio };
 		m.previewing = true;
 		m.previewError = '';
 		try {
@@ -284,7 +282,7 @@
 				const out = `preview${id}.mp3`;
 				const pcm = `preview${id}.pcm`;
 				try {
-					await prepareNoise(ctx, [audio.noise]);
+					await prepareNoise(ctx, [audio]);
 					const args = buildPreviewArgs(await ctx.mount(id, current.file), audio, out);
 					if ((await ctx.exec(args)) !== 0) throw new Error('試聴用の音声を作れませんでした');
 					const blob = new Blob([new Uint8Array(await ctx.readFile(out))], {
@@ -514,7 +512,7 @@
 							clip: { ...clip },
 							file: m.file,
 							probe: m.probe,
-							audio: { ...m.audio, noise: { ...m.audio.noise } },
+							audio: { ...m.audio },
 							video: { ...m.video }
 						}
 					]
@@ -549,7 +547,7 @@
 				const args = buildEditArgs(segments, plan, output);
 				await prepareNoise(
 					ctx,
-					parts.map((p) => p.audio.noise)
+					parts.map((p) => p.audio)
 				);
 				const length = totalLength(parts.map((p) => p.clip));
 				try {

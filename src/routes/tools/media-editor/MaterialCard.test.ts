@@ -16,7 +16,7 @@ function material(overrides: Partial<Material> = {}): Material {
 		url: 'blob:original',
 		probe: { ...VIDEO_PROBE, duration: 10, videoCodec: null, width: null, height: null, fps: null },
 		levels: new Float32Array([0.5]),
-		audio: { ...DEFAULT_AUDIO, noise: { method: 'fft', strength: 'medium' } },
+		audio: { ...DEFAULT_AUDIO, denoise: 'medium' },
 		preview: null,
 		...overrides
 	});
@@ -58,10 +58,7 @@ it('音量のグラフをクリックした位置へ動かし、軽減後の音�
 	expect(screen.getByText('0:02.5')).toBeTruthy();
 
 	// 軽減後の音ができたら、その音に切り替えて同じ位置から流す
-	const audioSetting = {
-		...DEFAULT_AUDIO,
-		noise: { method: 'fft' as const, strength: 'medium' as const }
-	};
+	const audioSetting = { ...DEFAULT_AUDIO, denoise: 'medium' as const };
 	await rerender({
 		material: material({ preview: { url: 'blob:processed', audio: audioSetting, levels: null } })
 	});

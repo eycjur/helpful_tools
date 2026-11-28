@@ -5,15 +5,13 @@
 	import {
 		formatTime,
 		GAINS,
-		NOISE_METHODS,
-		NOISE_STRENGTHS,
+		NOISE_LEVELS,
 		PROCESSING_LEVELS,
 		processingLevelOf,
 		ROTATIONS,
 		type ProcessingLevel,
 		type AudioSetting,
-		type NoiseMethod,
-		type NoiseStrength,
+		type NoiseLevel,
 		type Rotation,
 		type VideoSetting
 	} from './media-edit';
@@ -68,11 +66,6 @@
 			? [{ value: 'custom', label: 'カスタム', description: '詳細で個別に設定', disabled: true }]
 			: [])
 	]);
-	const methodOptions = Object.entries(NOISE_METHODS).map(([key, item]) => ({
-		value: key,
-		label: item.label,
-		description: item.description
-	}));
 	/** 素材の試聴に流す音。処理後の音があればそれ、なければ元の音 */
 	const listenUrl = $derived(processedAudioUrl(material) ?? material.url);
 	const showsProcessed = $derived(
@@ -260,8 +253,6 @@
 		</div>
 		{#if hasAudio && !material.levels}
 			<p class="mb-2 text-xs text-gray-500">音量のグラフを作成中...</p>
-		{:else if showsProcessed}
-			<p class="mb-2 text-xs text-gray-500">処理後の音を再生・表示しています</p>
 		{/if}
 
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -275,7 +266,13 @@
 						options={levelOptions}
 						onchange={(key) => {
 							const next = PROCESSING_LEVELS[key as ProcessingLevel];
-							onAudio({ noise: { ...next.noise }, highpass: next.highpass, gate: next.gate });
+							// ゲートは段階に含めないので、段階を選んだら外す
+							onAudio({
+								denoise: next.denoise,
+								voice: next.voice,
+								highpass: next.highpass,
+								gate: false
+							});
 						}}
 					/>
 				</span>
@@ -296,7 +293,12 @@
 			<!-- 処理後の音は設定を変えると自動で作る。失敗したときだけ作り直せる -->
 			{#if processing}
 				{#if material.previewing}
-					<span class="text-xs text-gray-500">処理後の音を作成中...</span>
+					<span class="text-xs text-gray-500">作成中...</span>
+				{:else if showsProcessed}
+					<span
+						class="text-xs text-green-700"
+						title="再生と音量のグラフに、処理後の音を使っています">処理済み</span
+					>
 				{:else if material.previewError}
 					<button
 						onclick={onPreview}
@@ -315,35 +317,21 @@
 			>
 			<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded bg-gray-50 p-2">
 				{#if hasAudio}
-					<span class="flex items-center gap-1">
-						<label for="noise-method-{material.id}" class="text-gray-700">ノイズ軽減</label>
-						<RichSelect
-							id="noise-method-{material.id}"
-							value={material.audio.noise.method}
-							{disabled}
-							options={methodOptions}
-							onchange={(method) =>
-								onAudio({ noise: { ...material.audio.noise, method: method as NoiseMethod } })}
-						/>
-					</span>
-					{#if material.audio.noise.method !== 'none'}
-						<label class="flex items-center gap-1">
-							<span class="text-gray-700">強さ</span>
+					{#each [['denoise', 'ノイズ低減', 'エアコン・ファンなど鳴り続ける音を減らします'], ['voice', '話し声強調', '声以外の音を減らします（RNNoise）。音楽には向きません']] as const as [key, label, hint] (key)}
+						<label class="flex items-center gap-1" title={hint}>
+							<span class="text-gray-700">{label}</span>
 							<select
-								value={material.audio.noise.strength}
-								onchange={(e) =>
-									onAudio({
-										noise: { ...material.audio.noise, strength: value(e) as NoiseStrength }
-									})}
+								value={material.audio[key]}
+								onchange={(e) => onAudio({ [key]: value(e) as NoiseLevel })}
 								{disabled}
 								class="rounded border border-gray-300 bg-white px-1 py-0.5"
 							>
-								{#each Object.entries(NOISE_STRENGTHS) as [key, label] (key)}
-									<option value={key}>{label}</option>
+								{#each Object.entries(NOISE_LEVELS) as [level, text] (level)}
+									<option value={level}>{text}</option>
 								{/each}
 							</select>
 						</label>
-					{/if}
+					{/each}
 					<label
 						class="flex items-center gap-1"
 						title="80 Hz未満の空調・机の振動などの低い音を切ります"

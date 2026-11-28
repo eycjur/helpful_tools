@@ -27,16 +27,13 @@ export const MATERIAL_DRAG_TYPE = 'application/x-media-editor-material';
 /** 処理後の音の中身が同じになる設定か（倍率は再生時にかけるので比べない） */
 export function sameAudio(a: AudioSetting, b: AudioSetting): boolean {
 	return (
-		a.noise.method === b.noise.method &&
-		a.noise.strength === b.noise.strength &&
-		a.highpass === b.highpass &&
-		a.gate === b.gate
+		a.denoise === b.denoise && a.voice === b.voice && a.highpass === b.highpass && a.gate === b.gate
 	);
 }
 
 /** 音の中身を変える処理をする（処理後の音を作る必要がある）か。倍率だけなら作らない */
 export function needsProcessing(audio: AudioSetting): boolean {
-	return audio.noise.method !== 'none' || audio.highpass || audio.gate;
+	return audio.denoise !== 'off' || audio.voice !== 'off' || audio.highpass || audio.gate;
 }
 
 /** 処理後の音が、いまの設定で作ったものか */

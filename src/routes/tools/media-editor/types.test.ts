@@ -9,7 +9,7 @@ describe('処理後の音と音量のグラフ', () => {
 		expect(
 			processedAudioUrl(
 				makeMaterial({
-					audio: { ...RNNOISE_AUDIO, noise: { method: 'rnnoise', strength: 'high' } }
+					audio: { ...RNNOISE_AUDIO, voice: 'high' }
 				})
 			)
 		).toBeNull();

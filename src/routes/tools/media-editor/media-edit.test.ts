@@ -13,12 +13,10 @@ import {
 	processingLevelOf,
 	soundRanges,
 	type AudioSetting,
-	noiseFilter,
 	usesRnnoise,
 	formatTime,
 	outputName,
 	parseProbe,
-	type NoiseSetting,
 	type ProbeInfo,
 	type Segment
 } from './media-edit';
@@ -41,7 +39,9 @@ const videoProbe: ProbeInfo = {
 	fps: 30,
 	audioChannels: 2
 };
-const none: NoiseSetting = { method: 'none', strength: 'medium' };
+/** 区間のノイズ低減・話し声強調の設定 */
+type Noise = Pick<AudioSetting, 'denoise' | 'voice'>;
+const none: Noise = { denoise: 'off', voice: 'off' };
 
 function segment(
 	input: string,
@@ -57,7 +57,7 @@ function segment(
 		start,
 		end,
 		probe,
-		audio: { ...DEFAULT_AUDIO, noise, gain },
+		audio: { ...DEFAULT_AUDIO, ...noise, gain },
 		video: DEFAULT_VIDEO,
 		fadeIn: 0,
 		fadeOut: 0,
@@ -119,8 +119,8 @@ describe('buildEditArgs（音声）', () => {
 	it('区間ごとに -ss/-t でカットし、素材ごとのノイズ軽減をかけてから concat で結合する', () => {
 		const args = buildEditArgs(
 			[
-				segment('/m0/source.wav', audioProbe, 1.5, 10, { method: 'rnnoise', strength: 'medium' }),
-				segment('/m1/source.mp3', audioProbe, 0, 60, { method: 'fft', strength: 'high' })
+				segment('/m0/source.wav', audioProbe, 1.5, 10, { denoise: 'off', voice: 'medium' }),
+				segment('/m1/source.mp3', audioProbe, 0, 60, { denoise: 'high', voice: 'off' })
 			],
 			{ kind: 'audio', format: 'mp3' },
 			'output.mp3'
@@ -161,18 +161,18 @@ describe('buildEditArgs（音声）', () => {
 		).toThrow('無効な出力形式');
 		expect(() =>
 			buildEditArgs(
-				// @ts-expect-error 不正なノイズ軽減
-				[segment('in.wav', audioProbe, 0, 10, { method: 'x', strength: 'low' })],
+				// @ts-expect-error 不正な強さ
+				[segment('in.wav', audioProbe, 0, 10, { denoise: 'x', voice: 'off' })],
 				{ kind: 'audio', format: 'mp3' },
 				'o'
 			)
-		).toThrow('無効なノイズ軽減');
+		).toThrow('無効な強さ');
 	});
 });
 
 describe('buildEditArgs（動画）', () => {
 	it('1本を先頭から使い、同じコーデックを入れられる形式なら映像はコピーし、音声だけ処理する', () => {
-		const segments = [segment('in.mp4', videoProbe, 0, 20, { method: 'fft', strength: 'low' })];
+		const segments = [segment('in.mp4', videoProbe, 0, 20, { denoise: 'low', voice: 'off' })];
 		expect(canCopyVideo(segments, 'mkv')).toBe(true);
 		// 途中から始めるとキーフレームの位置で音声とずれるため、コピーしない
 		expect(canCopyVideo([segment('in.mp4', videoProbe, 2)], 'mkv')).toBe(false);
@@ -244,14 +244,16 @@ describe('buildEditArgs（動画）', () => {
 	});
 });
 
-describe('noiseFilter', () => {
-	it('両方を選ぶと afftdn の後に arnndn をかけ、どちらも RNNoise のモデルが必要か判定できる', () => {
-		expect(noiseFilter({ method: 'both', strength: 'high' })).toBe(
-			'afftdn=nr=24:nf=-50:tn=1,arnndn=m=rnnoise.rnnn:mix=1'
+describe('ノイズ低減と話し声強調', () => {
+	it('それぞれの強さで afftdn の後に arnndn をかけ、話し声強調があるときだけ RNNoise のモデルを使う', () => {
+		expect(audioFilter(audio({ denoise: 'high', voice: 'low' }))).toBe(
+			'afftdn=nr=24:nf=-50:tn=1,arnndn=m=rnnoise.rnnn:mix=0.6'
 		);
-		expect(usesRnnoise('both')).toBe(true);
-		expect(usesRnnoise('rnnoise')).toBe(true);
-		expect(usesRnnoise('fft')).toBe(false);
+		expect(audioFilter(audio({ denoise: 'off', voice: 'high' }))).toBe(
+			'arnndn=m=rnnoise.rnnn:mix=1'
+		);
+		expect(usesRnnoise({ voice: 'medium' })).toBe(true);
+		expect(usesRnnoise({ voice: 'off' })).toBe(false);
 	});
 });
 
@@ -259,13 +261,13 @@ describe('audioFilter', () => {
 	it('ノイズ軽減の後に音量を変え、選択肢にない倍率は拒否する', () => {
 		expect(audioFilter(audio({}))).toBe('anull');
 		expect(audioFilter(audio({ gain: 2 }))).toBe('volume=2');
-		expect(audioFilter(audio({ noise: { method: 'fft', strength: 'low' }, gain: 0.5 }))).toBe(
+		expect(audioFilter(audio({ denoise: 'low', gain: 0.5 }))).toBe(
 			'afftdn=nr=6:nf=-50:tn=1,volume=0.5'
 		);
 		// 低音カット → ノイズ軽減 → 倍率 の順
-		expect(
-			audioFilter(audio({ noise: { method: 'fft', strength: 'low' }, gain: 2, highpass: true }))
-		).toBe('highpass=f=80,afftdn=nr=6:nf=-50:tn=1,volume=2');
+		expect(audioFilter(audio({ denoise: 'low', gain: 2, highpass: true }))).toBe(
+			'highpass=f=80,afftdn=nr=6:nf=-50:tn=1,volume=2'
+		);
 		expect(audioFilter(audio({ gain: 16 }))).toBe('volume=16');
 		expect(() => audioFilter(audio({ gain: 3 }))).toThrow('無効な音量');
 		const args = buildEditArgs(
@@ -351,14 +353,13 @@ describe('全体の音量を揃える', () => {
 });
 
 describe('音の処理の段階', () => {
-	it('段階は詳細の設定一式で、どれとも違えばカスタム', () => {
+	it('段階は詳細の設定一式で、どれとも違えばカスタム。ゲートはどの段階にも含めない', () => {
 		expect(processingLevelOf(DEFAULT_AUDIO)).toBe('none');
-		const high = PROCESSING_LEVELS.high;
-		const strong = audio({ noise: high.noise, highpass: high.highpass, gate: high.gate });
+		const { denoise, voice, highpass } = PROCESSING_LEVELS.high;
+		const strong = audio({ denoise, voice, highpass });
 		expect(processingLevelOf(strong)).toBe('high');
-		expect(processingLevelOf({ ...strong, gate: false })).toBe('custom');
-		// ノイズ軽減なしなら、強さの違いは段階の判定に関係しない
-		expect(processingLevelOf(audio({ noise: { method: 'none', strength: 'high' } }))).toBe('none');
+		expect(processingLevelOf({ ...strong, gate: true })).toBe('custom');
+		expect(processingLevelOf({ ...strong, voice: 'low' })).toBe('custom');
 		// 倍率は段階に含めない
 		expect(processingLevelOf({ ...strong, gain: 4 })).toBe('high');
 	});
@@ -409,13 +410,7 @@ describe('無音の検出', () => {
 
 describe('buildPreviewArgs', () => {
 	it('素材の音声だけにノイズ軽減をかけて MP3 にする', () => {
-		expect(
-			buildPreviewArgs(
-				'/m0/source.mp4',
-				audio({ noise: { method: 'fft', strength: 'medium' } }),
-				'p.mp3'
-			)
-		).toEqual([
+		expect(buildPreviewArgs('/m0/source.mp4', audio({ denoise: 'medium' }), 'p.mp3')).toEqual([
 			'-hide_banner',
 			'-i',
 			'/m0/source.mp4',

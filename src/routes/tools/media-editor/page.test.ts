@@ -95,24 +95,24 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 
 	// 1つ目の素材に RNNoise を設定すると、ノイズ軽減後の音をバックグラウンドで作る
 	const firstCard = screen.getAllByRole('listitem')[0].parentElement!;
-	await fireEvent.change(within(firstCard).getByLabelText('ノイズ軽減'), {
-		target: { value: 'rnnoise' }
+	await fireEvent.change(within(firstCard).getByLabelText('話し声強調'), {
+		target: { value: 'medium' }
 	});
-	await within(firstCard).findByText('処理後の音を再生・表示しています', {}, { timeout: 3000 });
+	await within(firstCard).findByText('処理済み', {}, { timeout: 3000 });
 	expect(screen.getByText('ノイズ軽減・音量を設定した素材は、処理後の音で再生します')).toBeTruthy();
 	expect(writeFile).toHaveBeenCalledWith('rnnoise.rnnn', new Uint8Array([9]));
-	expect(within(firstCard).getByText('処理後の音を再生・表示しています')).toBeTruthy();
+	expect(within(firstCard).getByText('処理済み')).toBeTruthy();
 
 	// 2つ目の素材にも RNNoise を設定する（モデルを2回書き込んでも失敗しない）
 	const secondCard = screen.getAllByRole('listitem')[1].parentElement!;
-	await fireEvent.change(within(secondCard).getByLabelText('ノイズ軽減'), {
-		target: { value: 'rnnoise' }
+	await fireEvent.change(within(secondCard).getByLabelText('話し声強調'), {
+		target: { value: 'medium' }
 	});
-	await within(secondCard).findByText('処理後の音を再生・表示しています', {}, { timeout: 3000 });
+	await within(secondCard).findByText('処理済み', {}, { timeout: 3000 });
 	expect(within(secondCard).queryByText(/detached/)).toBeNull();
 	expect(writeFile.mock.calls.filter(([path]) => path === 'rnnoise.rnnn')).toHaveLength(2);
-	await fireEvent.change(within(secondCard).getByLabelText('ノイズ軽減'), {
-		target: { value: 'none' }
+	await fireEvent.change(within(secondCard).getByLabelText('話し声強調'), {
+		target: { value: 'off' }
 	});
 
 	// キーボードで区間を入れ替え、同じ素材をもう1つ追加してから削除する
@@ -254,11 +254,11 @@ it('設定を続けて変えたときは、最後の設定だけで処理後の�
 	const level = screen.getByLabelText('音の処理');
 	for (const value of ['low', 'medium', 'high'])
 		await fireEvent.change(level, { target: { value } });
-	await screen.findByText('処理後の音を再生・表示しています', {}, { timeout: 3000 });
+	await screen.findByText('処理済み', {}, { timeout: 3000 });
 	expect(previewExec).toHaveBeenCalledTimes(1);
-	// 「強」は両方・強・低音カット・ゲートを一式で設定する
+	// 「強」はノイズ低減・話し声強調（どちらも強）・低音カットを一式で設定する（ゲートは含めない）
 	const filter = previewExec.mock.calls[0][0][previewExec.mock.calls[0][0].indexOf('-af') + 1];
-	expect(filter).toMatch(/^highpass=f=80,afftdn=nr=24.*arnndn=.*mix=1,agate=/);
+	expect(filter).toBe('highpass=f=80,afftdn=nr=24:nf=-50:tn=1,arnndn=m=rnnoise.rnnn:mix=1');
 
 	// 倍率だけを変えても作り直さない（再生しながらかける）
 	await fireEvent.change(screen.getByLabelText('音量'), { target: { value: '4' } });

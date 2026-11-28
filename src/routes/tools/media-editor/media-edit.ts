@@ -6,30 +6,24 @@ import { parseDuration } from '../_shared/ffmpeg-log';
 export type MediaKind = 'audio' | 'video';
 export type AudioFormat = 'mp3' | 'm4a' | 'wav';
 export type VideoFormat = 'mp4' | 'mov' | 'mkv' | 'webm' | 'avi';
-export type NoiseMethod = 'none' | 'fft' | 'rnnoise' | 'both';
 export type NoiseStrength = 'low' | 'medium' | 'high';
+/** ノイズ低減・話し声強調それぞれの強さ。off ならかけない */
+export type NoiseLevel = 'off' | NoiseStrength;
 
 /** FFmpeg の仮想ファイルシステムに書き込む RNNoise のモデルの名前 */
 export const RNNOISE_MODEL = 'rnnoise.rnnn';
 
-/** 選択肢の名前と、開いたリストにだけ出す補足 */
-export const NOISE_METHODS: Record<NoiseMethod, { label: string; description: string }> = {
-	none: { label: 'なし', description: 'ノイズ軽減をしない' },
-	fft: { label: 'ノイズ低減', description: 'エアコン・ファンなど鳴り続ける音を減らす' },
-	rnnoise: { label: '話し声強調', description: '声以外の音を減らす。音楽には向かない' },
-	both: { label: 'ノイズ低減＋話し声強調', description: '鳴り続ける音を減らしてから声を強調する' }
-};
-
-/** RNNoise のモデルが必要な方式か */
-export function usesRnnoise(method: NoiseMethod): boolean {
-	return method === 'rnnoise' || method === 'both';
-}
-
-export const NOISE_STRENGTHS: Record<NoiseStrength, string> = {
+export const NOISE_LEVELS: Record<NoiseLevel, string> = {
+	off: 'なし',
 	low: '弱',
 	medium: '中',
 	high: '強'
 };
+
+/** RNNoise のモデルが必要な設定か（話し声強調をかけるとき） */
+export function usesRnnoise(audio: Pick<AudioSetting, 'voice'>): boolean {
+	return audio.voice !== 'off';
+}
 
 /** afftdn の nr（減らす量 dB）と、arnndn の mix（処理後の音を混ぜる割合） */
 const FFT_REDUCTION: Record<NoiseStrength, number> = { low: 6, medium: 12, high: 24 };
@@ -189,8 +183,6 @@ export function parseProbe(log: string[]): ProbeInfo {
 	return info;
 }
 
-export type NoiseSetting = { method: NoiseMethod; strength: NoiseStrength };
-
 /** 音量の倍率の選択肢（2倍刻み＝約6 dBずつ。FFmpeg の引数に使うため、この中の値だけを受け付ける） */
 export const GAINS = [0.25, 0.5, 1, 2, 4, 8, 16];
 /** フェードの長さ（秒）の選択肢 */
@@ -198,9 +190,12 @@ export const FADES = [0, 0.5, 1, 2];
 export type Rotation = 0 | 90 | 180 | 270;
 export const ROTATIONS: Rotation[] = [0, 90, 180, 270];
 
-/** 素材ごとの音の処理。ハイパス → ノイズ軽減 → ゲート → 倍率 の順にかける */
+/** 素材ごとの音の処理。ハイパス → ノイズ低減 → 話し声強調 → ゲート → 倍率 の順にかける */
 export type AudioSetting = {
-	noise: NoiseSetting;
+	/** エアコン・ファンなど鳴り続ける音を減らす（afftdn） */
+	denoise: NoiseLevel;
+	/** 声以外の音を減らす（RNNoise） */
+	voice: NoiseLevel;
 	gain: number;
 	/** 80 Hz 未満の低い音（空調・机の振動など）を切る */
 	highpass: boolean;
@@ -212,62 +207,52 @@ export type AudioSetting = {
 export type VideoSetting = { rotate: Rotation; flip: boolean };
 
 export const DEFAULT_AUDIO: AudioSetting = {
-	noise: { method: 'none', strength: 'medium' },
+	denoise: 'off',
+	voice: 'off',
 	gain: 1,
 	highpass: false,
 	gate: false
 };
 export const DEFAULT_VIDEO: VideoSetting = { rotate: 0, flip: false };
 
-/** 音の処理のまとめた段階。詳細（ノイズ軽減・強さ・低音カット）を一式で決める */
+/** 音の処理のまとめた段階。詳細（ノイズ低減・話し声強調・低音カット）を一式で決める。ゲートはどの段階にも含めない */
 export type ProcessingLevel = 'none' | 'low' | 'medium' | 'high';
+
+type LevelSetting = Pick<AudioSetting, 'denoise' | 'voice' | 'highpass'>;
 
 export const PROCESSING_LEVELS: Record<
 	ProcessingLevel,
-	{ label: string; description: string; noise: NoiseSetting; highpass: boolean; gate: boolean }
+	{ label: string; description: string } & LevelSetting
 > = {
 	// description は開いたリストにだけ出す、処理の内容の補足
-	none: {
-		label: 'なし',
-		description: '処理しない',
-		noise: { method: 'none', strength: 'medium' },
-		highpass: false,
-		gate: false
-	},
-	low: {
-		label: '弱',
-		description: 'ノイズ低減',
-		noise: { method: 'fft', strength: 'low' },
-		highpass: false,
-		gate: false
-	},
+	none: { label: 'なし', description: '処理しない', denoise: 'off', voice: 'off', highpass: false },
+	low: { label: '弱', description: 'ノイズ低減', denoise: 'low', voice: 'off', highpass: false },
 	medium: {
 		label: '中',
 		description: 'ノイズ低減・話し声強調・低音カット（話し声向け）',
-		noise: { method: 'both', strength: 'medium' },
-		highpass: true,
-		gate: false
+		denoise: 'medium',
+		voice: 'medium',
+		highpass: true
 	},
 	high: {
 		label: '強',
-		description: '中＋合間の雑音除去。声が不自然になることがある',
-		noise: { method: 'both', strength: 'high' },
-		highpass: true,
-		gate: true
+		description: '中より強めに。声が不自然になることがある',
+		denoise: 'high',
+		voice: 'high',
+		highpass: true
 	}
 };
 
-/** 詳細の設定がどの段階に当たるか。どれとも違えば custom */
+/** 詳細の設定がどの段階に当たるか（ゲートが入っていれば段階にない）。どれとも違えば custom */
 export function processingLevelOf(audio: AudioSetting): ProcessingLevel | 'custom' {
-	for (const [key, level] of Object.entries(PROCESSING_LEVELS) as [
-		ProcessingLevel,
-		(typeof PROCESSING_LEVELS)[ProcessingLevel]
-	][]) {
-		const sameNoise =
-			level.noise.method === audio.noise.method &&
-			(level.noise.method === 'none' || level.noise.strength === audio.noise.strength);
-		if (sameNoise && level.highpass === audio.highpass && level.gate === audio.gate) return key;
-	}
+	if (audio.gate) return 'custom';
+	for (const [key, level] of Object.entries(PROCESSING_LEVELS) as [ProcessingLevel, LevelSetting][])
+		if (
+			level.denoise === audio.denoise &&
+			level.voice === audio.voice &&
+			level.highpass === audio.highpass
+		)
+			return key;
 	return 'custom';
 }
 
@@ -294,26 +279,22 @@ export type OutputPlan =
  */
 const NORMALIZE = 'loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo';
 
-/** ノイズ軽減のフィルタ。値は選択肢の中のものだけを受け付ける（任意の文字列をフィルタに入れない） */
-export function noiseFilter({ method, strength }: NoiseSetting): string {
-	if (!Object.hasOwn(NOISE_STRENGTHS, strength)) throw new Error('無効な強さです');
-	if (method === 'none') return 'anull';
-	const fft = `afftdn=nr=${FFT_REDUCTION[strength]}:nf=-50:tn=1`;
-	const rnnoise = `arnndn=m=${RNNOISE_MODEL}:mix=${RNNOISE_MIX[strength]}`;
-	if (method === 'fft') return fft;
-	if (method === 'rnnoise') return rnnoise;
-	// 一定のノイズを先に除くと、RNNoise が話し声とそれ以外を分けやすくなる
-	if (method === 'both') return `${fft},${rnnoise}`;
-	throw new Error('無効なノイズ軽減の方式です');
+function checkLevel(level: NoiseLevel): void {
+	if (!Object.hasOwn(NOISE_LEVELS, level)) throw new Error('無効な強さです');
 }
 
-/** 素材の音の処理のフィルタ（倍率も含む）。処理しないなら anull */
+/** 素材の音の処理のフィルタ（倍率も含む）。値は選択肢の中のものだけを受け付ける。処理しないなら anull */
 export function audioFilter(setting: AudioSetting): string {
 	if (!GAINS.includes(setting.gain)) throw new Error('無効な音量です');
+	checkLevel(setting.denoise);
+	checkLevel(setting.voice);
 	const filters: string[] = [];
 	if (setting.highpass) filters.push('highpass=f=80');
-	const noise = noiseFilter(setting.noise);
-	if (noise !== 'anull') filters.push(noise);
+	// 鳴り続ける音を先に除くと、RNNoise が話し声とそれ以外を分けやすくなる
+	if (setting.denoise !== 'off')
+		filters.push(`afftdn=nr=${FFT_REDUCTION[setting.denoise]}:nf=-50:tn=1`);
+	if (setting.voice !== 'off')
+		filters.push(`arnndn=m=${RNNOISE_MODEL}:mix=${RNNOISE_MIX[setting.voice]}`);
 	// -40 dB ほどより小さい部分を、さらに約 30 dB 下げる（話し声の立ち上がりを削らないよう短く開く）
 	if (setting.gate) filters.push('agate=threshold=0.01:ratio=10:range=0.03:attack=5:release=250');
 	if (setting.gain !== 1) filters.push(`volume=${setting.gain}`);
