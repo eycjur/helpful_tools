@@ -13,7 +13,11 @@ describe('処理後の音と音量のグラフ', () => {
 				})
 			)
 		).toBeNull();
-		expect(processedAudioUrl(makeMaterial({ audio: { ...RNNOISE_AUDIO, gain: 2 } }))).toBeNull();
+		// 倍率は再生しながらかけるので、倍率だけ違っても同じ処理後の音を使う
+		expect(processedAudioUrl(makeMaterial({ audio: { ...RNNOISE_AUDIO, gain: 2 } }))).toBe(
+			'blob:processed'
+		);
+		expect(processedAudioUrl(makeMaterial({ audio: { ...RNNOISE_AUDIO, gate: true } }))).toBeNull();
 		expect(
 			processedAudioUrl(makeMaterial({ audio: { ...RNNOISE_AUDIO, highpass: true } }))
 		).toBeNull();
@@ -21,10 +25,11 @@ describe('処理後の音と音量のグラフ', () => {
 		expect(processedAudioUrl(makeMaterial({ preview: null }))).toBeNull();
 	});
 
-	it('音量の倍率・低音カットだけでも処理後の音を作る', () => {
+	it('低音カット・ゲートだけでも処理後の音を作り、倍率だけなら作らない', () => {
 		expect(needsProcessing(DEFAULT_AUDIO)).toBe(false);
-		expect(needsProcessing({ ...DEFAULT_AUDIO, gain: 2 })).toBe(true);
+		expect(needsProcessing({ ...DEFAULT_AUDIO, gain: 2 })).toBe(false);
 		expect(needsProcessing({ ...DEFAULT_AUDIO, highpass: true })).toBe(true);
+		expect(needsProcessing({ ...DEFAULT_AUDIO, gate: true })).toBe(true);
 		const audio = { ...DEFAULT_AUDIO, highpass: true };
 		expect(
 			processedAudioUrl(makeMaterial({ audio, preview: { url: 'blob:h', audio, levels: null } }))
@@ -38,7 +43,7 @@ describe('処理後の音と音量のグラフ', () => {
 		expect(displayLevels(makeMaterial({ levels: original, preview }))).toBe(processed);
 		expect(
 			displayLevels(
-				makeMaterial({ levels: original, preview, audio: { ...RNNOISE_AUDIO, gain: 4 } })
+				makeMaterial({ levels: original, preview, audio: { ...RNNOISE_AUDIO, highpass: true } })
 			)
 		).toBe(original);
 		expect(

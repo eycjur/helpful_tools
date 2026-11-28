@@ -7,7 +7,10 @@
 		GAINS,
 		NOISE_METHODS,
 		NOISE_STRENGTHS,
+		PROCESSING_LEVELS,
+		processingLevelOf,
 		ROTATIONS,
+		type ProcessingLevel,
 		type AudioSetting,
 		type NoiseMethod,
 		type NoiseStrength,
@@ -23,6 +26,7 @@
 		type Material
 	} from './types';
 	import Waveform from './Waveform.svelte';
+	import { setPlaybackGain } from './playback-gain';
 
 	let {
 		material,
@@ -51,6 +55,7 @@
 	const hasAudio = $derived(material.probe?.hasAudio ?? false);
 	const hasVideo = $derived(material.probe?.videoCodec != null);
 	const processing = $derived(needsProcessing(material.audio));
+	const level = $derived(processingLevelOf(material.audio));
 	/** 素材の試聴に流す音。処理後の音があればそれ、なければ元の音 */
 	const listenUrl = $derived(processedAudioUrl(material) ?? material.url);
 	const showsProcessed = $derived(
@@ -96,8 +101,14 @@
 		});
 	});
 
+	// 音量の倍率は処理後の音に含めず、再生しながらかける（倍率を変えてもすぐ反映される）
+	$effect(() => {
+		if (audio) setPlaybackGain(audio, material.audio.gain);
+	});
+
 	function toggleListen() {
 		if (!audio) return;
+		setPlaybackGain(audio, material.audio.gain);
 		if (audio.paused) void audio.play().catch(() => (listening = false));
 		else audio.pause();
 	}
@@ -215,6 +226,7 @@
 						levels={displayLevels(material)}
 						start={0}
 						end={duration}
+						gain={material.audio.gain}
 						color={materialColor(material.id)}
 					/>
 					<div
@@ -238,37 +250,24 @@
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
 			{#if hasAudio}
 				<label class="flex items-center gap-1">
-					<span class="text-gray-700">ノイズ軽減</span>
+					<span class="text-gray-700">音の処理</span>
 					<select
-						value={material.audio.noise.method}
-						onchange={(e) =>
-							onAudio({ noise: { ...material.audio.noise, method: value(e) as NoiseMethod } })}
+						value={level}
+						onchange={(e) => {
+							const next = PROCESSING_LEVELS[value(e) as ProcessingLevel];
+							onAudio({ noise: { ...next.noise }, highpass: next.highpass, gate: next.gate });
+						}}
 						{disabled}
 						class="rounded border border-gray-300 px-1 py-0.5"
 					>
-						{#each Object.entries(NOISE_METHODS) as [key, method] (key)}
-							<option value={key}>{method.label}</option>
+						{#each Object.entries(PROCESSING_LEVELS) as [key, item] (key)}
+							<option value={key}>{item.label}</option>
 						{/each}
+						{#if level === 'custom'}
+							<option value="custom" disabled>カスタム</option>
+						{/if}
 					</select>
 				</label>
-				{#if material.audio.noise.method !== 'none'}
-					<label class="flex items-center gap-1">
-						<span class="text-gray-700">強さ</span>
-						<select
-							value={material.audio.noise.strength}
-							onchange={(e) =>
-								onAudio({
-									noise: { ...material.audio.noise, strength: value(e) as NoiseStrength }
-								})}
-							{disabled}
-							class="rounded border border-gray-300 px-1 py-0.5"
-						>
-							{#each Object.entries(NOISE_STRENGTHS) as [key, label] (key)}
-								<option value={key}>{label}</option>
-							{/each}
-						</select>
-					</label>
-				{/if}
 				<label class="flex items-center gap-1">
 					<span class="text-gray-700">音量</span>
 					<select
@@ -281,42 +280,6 @@
 							<option value={String(gain)}>×{gain}</option>
 						{/each}
 					</select>
-				</label>
-				<label
-					class="flex items-center gap-1"
-					title="80 Hz未満の空調・机の振動などの低い音を切ります"
-				>
-					<input
-						type="checkbox"
-						checked={material.audio.highpass}
-						onchange={(e) => onAudio({ highpass: (e.currentTarget as HTMLInputElement).checked })}
-						{disabled}
-					/>
-					<span class="text-gray-700">低音カット</span>
-				</label>
-			{/if}
-			{#if hasVideo}
-				<label class="flex items-center gap-1">
-					<span class="text-gray-700">回転</span>
-					<select
-						value={String(material.video.rotate)}
-						onchange={(e) => onVideo({ rotate: Number(value(e)) as Rotation })}
-						{disabled}
-						class="rounded border border-gray-300 px-1 py-0.5"
-					>
-						{#each ROTATIONS as rotate (rotate)}
-							<option value={String(rotate)}>{rotate === 0 ? 'なし' : `右に${rotate}°`}</option>
-						{/each}
-					</select>
-				</label>
-				<label class="flex items-center gap-1">
-					<input
-						type="checkbox"
-						checked={material.video.flip}
-						onchange={(e) => onVideo({ flip: (e.currentTarget as HTMLInputElement).checked })}
-						{disabled}
-					/>
-					<span class="text-gray-700">左右反転</span>
 				</label>
 			{/if}
 			<!-- 処理後の音は設定を変えると自動で作る。失敗したときだけ作り直せる -->
@@ -333,9 +296,107 @@
 				{/if}
 			{/if}
 		</div>
-		{#if material.audio.noise.method !== 'none'}
-			<p class="mt-1 text-xs text-gray-600">{NOISE_METHODS[material.audio.noise.method].note}</p>
+		{#if hasAudio}
+			<p class="mt-1 text-xs text-gray-600">
+				{level === 'custom' ? '詳細で個別に設定しています' : PROCESSING_LEVELS[level].note}
+			</p>
 		{/if}
+
+		<!-- 個々の設定は折りたたみの中に置く -->
+		<details class="mt-1 text-sm">
+			<summary class="cursor-pointer text-xs text-gray-600 select-none hover:text-gray-900"
+				>詳細</summary
+			>
+			<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded bg-gray-50 p-2">
+				{#if hasAudio}
+					<label class="flex items-center gap-1">
+						<span class="text-gray-700">ノイズ軽減</span>
+						<select
+							value={material.audio.noise.method}
+							onchange={(e) =>
+								onAudio({ noise: { ...material.audio.noise, method: value(e) as NoiseMethod } })}
+							{disabled}
+							class="rounded border border-gray-300 bg-white px-1 py-0.5"
+						>
+							{#each Object.entries(NOISE_METHODS) as [key, method] (key)}
+								<option value={key}>{method.label}</option>
+							{/each}
+						</select>
+					</label>
+					{#if material.audio.noise.method !== 'none'}
+						<label class="flex items-center gap-1">
+							<span class="text-gray-700">強さ</span>
+							<select
+								value={material.audio.noise.strength}
+								onchange={(e) =>
+									onAudio({
+										noise: { ...material.audio.noise, strength: value(e) as NoiseStrength }
+									})}
+								{disabled}
+								class="rounded border border-gray-300 bg-white px-1 py-0.5"
+							>
+								{#each Object.entries(NOISE_STRENGTHS) as [key, label] (key)}
+									<option value={key}>{label}</option>
+								{/each}
+							</select>
+						</label>
+					{/if}
+					<label
+						class="flex items-center gap-1"
+						title="80 Hz未満の空調・机の振動などの低い音を切ります"
+					>
+						<input
+							type="checkbox"
+							checked={material.audio.highpass}
+							onchange={(e) => onAudio({ highpass: (e.currentTarget as HTMLInputElement).checked })}
+							{disabled}
+						/>
+						<span class="text-gray-700">低音カット</span>
+					</label>
+					<label
+						class="flex items-center gap-1"
+						title="話し声の合間など、小さな音だけの部分をさらに下げます"
+					>
+						<input
+							type="checkbox"
+							checked={material.audio.gate}
+							onchange={(e) => onAudio({ gate: (e.currentTarget as HTMLInputElement).checked })}
+							{disabled}
+						/>
+						<span class="text-gray-700">合間の雑音を消す</span>
+					</label>
+				{/if}
+				{#if hasVideo}
+					<label class="flex items-center gap-1">
+						<span class="text-gray-700">回転</span>
+						<select
+							value={String(material.video.rotate)}
+							onchange={(e) => onVideo({ rotate: Number(value(e)) as Rotation })}
+							{disabled}
+							class="rounded border border-gray-300 bg-white px-1 py-0.5"
+						>
+							{#each ROTATIONS as rotate (rotate)}
+								<option value={String(rotate)}>{rotate === 0 ? 'なし' : `右に${rotate}°`}</option>
+							{/each}
+						</select>
+					</label>
+					<label class="flex items-center gap-1">
+						<input
+							type="checkbox"
+							checked={material.video.flip}
+							onchange={(e) => onVideo({ flip: (e.currentTarget as HTMLInputElement).checked })}
+							{disabled}
+						/>
+						<span class="text-gray-700">左右反転</span>
+					</label>
+				{/if}
+				{#if material.audio.noise.method !== 'none'}
+					<p class="w-full text-xs text-gray-600">
+						{NOISE_METHODS[material.audio.noise.method].note}
+					</p>
+				{/if}
+			</div>
+		</details>
 		{#if material.audio.gain > 1}
 			<p class="mt-1 text-xs text-amber-700">
 				音量を上げると、大きな音の部分が割れる（歪む）ことがあります

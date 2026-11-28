@@ -6,7 +6,8 @@ import type { Material } from './types';
 export const RNNOISE_AUDIO: AudioSetting = {
 	noise: { method: 'rnnoise', strength: 'medium' },
 	gain: 1,
-	highpass: false
+	highpass: false,
+	gate: false
 };
 
 export const VIDEO_PROBE: ProbeInfo = {

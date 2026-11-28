@@ -24,18 +24,19 @@ export type Material = {
 /** ドラッグで運ぶデータの種類（素材をシーケンスへ落とす） */
 export const MATERIAL_DRAG_TYPE = 'application/x-media-editor-material';
 
+/** 処理後の音の中身が同じになる設定か（倍率は再生時にかけるので比べない） */
 export function sameAudio(a: AudioSetting, b: AudioSetting): boolean {
 	return (
 		a.noise.method === b.noise.method &&
 		a.noise.strength === b.noise.strength &&
-		a.gain === b.gain &&
-		a.highpass === b.highpass
+		a.highpass === b.highpass &&
+		a.gate === b.gate
 	);
 }
 
-/** 音の処理をする（処理後の音を作る必要がある）か */
+/** 音の中身を変える処理をする（処理後の音を作る必要がある）か。倍率だけなら作らない */
 export function needsProcessing(audio: AudioSetting): boolean {
-	return audio.noise.method !== 'none' || audio.gain !== 1 || audio.highpass;
+	return audio.noise.method !== 'none' || audio.highpass || audio.gate;
 }
 
 /** 処理後の音が、いまの設定で作ったものか */
@@ -53,7 +54,7 @@ export function processedAudioUrl(material: Material): string | null {
 	return isCurrent(material) ? material.preview.url : null;
 }
 
-/** 音量のグラフに使う値。いまの設定で処理した音があればその音量、なければ元の音量 */
+/** 音量のグラフに使う値。いまの設定で処理した音があればその音量、なければ元の音量（倍率は描くときにずらす） */
 export function displayLevels(material: Material): Float32Array | null {
 	return isCurrent(material) && material.preview.levels ? material.preview.levels : material.levels;
 }

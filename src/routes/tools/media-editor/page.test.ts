@@ -95,7 +95,7 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 
 	// 1つ目の素材に RNNoise を設定すると、ノイズ軽減後の音をバックグラウンドで作る
 	const firstCard = screen.getAllByRole('listitem')[0].parentElement!;
-	await fireEvent.change(within(firstCard).getAllByRole('combobox')[0], {
+	await fireEvent.change(within(firstCard).getByLabelText('ノイズ軽減'), {
 		target: { value: 'rnnoise' }
 	});
 	await within(firstCard).findByText('処理後の音を再生・表示しています', {}, { timeout: 3000 });
@@ -105,13 +105,13 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 
 	// 2つ目の素材にも RNNoise を設定する（モデルを2回書き込んでも失敗しない）
 	const secondCard = screen.getAllByRole('listitem')[1].parentElement!;
-	await fireEvent.change(within(secondCard).getAllByRole('combobox')[0], {
+	await fireEvent.change(within(secondCard).getByLabelText('ノイズ軽減'), {
 		target: { value: 'rnnoise' }
 	});
 	await within(secondCard).findByText('処理後の音を再生・表示しています', {}, { timeout: 3000 });
 	expect(within(secondCard).queryByText(/detached/)).toBeNull();
 	expect(writeFile.mock.calls.filter(([path]) => path === 'rnnoise.rnnn')).toHaveLength(2);
-	await fireEvent.change(within(secondCard).getAllByRole('combobox')[0], {
+	await fireEvent.change(within(secondCard).getByLabelText('ノイズ軽減'), {
 		target: { value: 'none' }
 	});
 
@@ -199,7 +199,7 @@ it('無音カットで区間を追加し、元に戻す・やり直し・キー�
 
 	// 区間を選び、Ctrl+D で複製、フェードを設定、Delete で選択中を消す
 	// 区間を選ぶ前から操作欄は同じ場所にあり、選ぶまでは使えない
-	expect(screen.getByText('区間を選ぶと編集できます')).toBeTruthy();
+	expect(screen.getByText('未選択')).toBeTruthy();
 	expect((screen.getByLabelText('フェードイン') as HTMLSelectElement).disabled).toBe(true);
 	// jsdom にはポインタのキャプチャがない
 	HTMLElement.prototype.setPointerCapture = vi.fn();
@@ -250,9 +250,18 @@ it('設定を続けて変えたときは、最後の設定だけで処理後の�
 		target: { files: [audioFile('a.wav')] }
 	});
 	await screen.findByRole('button', { name: /区間 1: a\.wav/ });
-	const gain = screen.getByLabelText('音量');
-	for (const value of ['2', '4', '8']) await fireEvent.change(gain, { target: { value } });
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Uint8Array([9]))));
+	const level = screen.getByLabelText('音の処理');
+	for (const value of ['low', 'medium', 'high'])
+		await fireEvent.change(level, { target: { value } });
 	await screen.findByText('処理後の音を再生・表示しています', {}, { timeout: 3000 });
 	expect(previewExec).toHaveBeenCalledTimes(1);
-	expect(previewExec.mock.calls[0][0]).toContain('volume=8');
+	// 「強」は両方・強・低音カット・ゲートを一式で設定する
+	const filter = previewExec.mock.calls[0][0][previewExec.mock.calls[0][0].indexOf('-af') + 1];
+	expect(filter).toMatch(/^highpass=f=80,afftdn=nr=24.*arnndn=.*mix=1,agate=/);
+
+	// 倍率だけを変えても作り直さない（再生しながらかける）
+	await fireEvent.change(screen.getByLabelText('音量'), { target: { value: '4' } });
+	await new Promise((resolve) => setTimeout(resolve, 1000));
+	expect(previewExec).toHaveBeenCalledTimes(1);
 });

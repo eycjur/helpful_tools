@@ -331,8 +331,11 @@
 	function setAudio(id: number, change: Partial<AudioSetting>) {
 		const m = live(id);
 		if (!m) return;
+		const before = m.audio;
 		m.audio = { ...m.audio, ...change };
 		revokeResult();
+		// 倍率は再生しながらかけるので、倍率だけの変更では処理後の音を作り直さない
+		if (sameAudio(before, m.audio)) return;
 		// 試聴とプレビューに使う、処理後の音をバックグラウンドで作る。選択肢を続けて試すときに
 		// 途中の設定まで処理しないよう、最後の変更から少し待ってから始める
 		clearTimeout(previewTimers[id]);
@@ -793,12 +796,16 @@
 					? 'border-blue-200 bg-blue-50'
 					: 'border-gray-200 bg-gray-50'}"
 			>
-				<span class="w-36 shrink-0 {selectedClips.length ? 'text-blue-900' : 'text-gray-500'}">
-					{selectedClips.length === 0
-						? '区間を選ぶと編集できます'
-						: single
-							? '選択した区間'
-							: `${selectedClips.length}個の区間を選択中`}
+				<!-- 文言の長さで改行や幅が変わらないよう、短い表記・折り返しなし・固定幅にする -->
+				<span
+					class="w-24 shrink-0 whitespace-nowrap {selectedClips.length
+						? 'text-blue-900'
+						: 'text-gray-500'}"
+					title={selectedClips.length
+						? ''
+						: '区間をクリックすると編集できます（Shift+クリックで複数）'}
+				>
+					{selectedClips.length ? `${selectedClips.length}区間を選択` : '未選択'}
 				</span>
 				{#each [['fadeIn', 'フェードイン'], ['fadeOut', 'フェードアウト']] as const as [edge, label] (edge)}
 					<label

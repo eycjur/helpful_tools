@@ -278,6 +278,7 @@
 						<div class="pointer-events-none absolute inset-0 top-4 px-2">
 							<Waveform
 								levels={material ? displayLevels(material) : null}
+								gain={material?.audio.gain ?? 1}
 								start={clip.start}
 								end={clip.end}
 								color={materialColor(clip.materialId)}

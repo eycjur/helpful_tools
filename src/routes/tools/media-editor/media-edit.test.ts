@@ -9,6 +9,8 @@ import {
 	defaultFormat,
 	fitFades,
 	parseSilences,
+	PROCESSING_LEVELS,
+	processingLevelOf,
 	soundRanges,
 	type AudioSetting,
 	noiseFilter,
@@ -345,6 +347,28 @@ describe('全体の音量を揃える', () => {
 		);
 		expect(args).toEqual(expect.arrayContaining(['-c:v', 'copy', '-map', '[aout]']));
 		expect(filterOf(args)).toBe(`[0:a:0]anull[a0];[a0]${norm}[aout]`);
+	});
+});
+
+describe('音の処理の段階', () => {
+	it('段階は詳細の設定一式で、どれとも違えばカスタム', () => {
+		expect(processingLevelOf(DEFAULT_AUDIO)).toBe('none');
+		const high = PROCESSING_LEVELS.high;
+		const strong = audio({ noise: high.noise, highpass: high.highpass, gate: high.gate });
+		expect(processingLevelOf(strong)).toBe('high');
+		expect(processingLevelOf({ ...strong, gate: false })).toBe('custom');
+		// ノイズ軽減なしなら、強さの違いは段階の判定に関係しない
+		expect(processingLevelOf(audio({ noise: { method: 'none', strength: 'high' } }))).toBe('none');
+		// 倍率は段階に含めない
+		expect(processingLevelOf({ ...strong, gain: 4 })).toBe('high');
+	});
+
+	it('ゲートはノイズ軽減の後・倍率の前にかけ、試聴用の音には倍率を含めない', () => {
+		expect(audioFilter(audio({ gate: true, gain: 2 }))).toBe(
+			'agate=threshold=0.01:ratio=10:range=0.03:attack=5:release=250,volume=2'
+		);
+		const args = buildPreviewArgs('in.wav', audio({ highpass: true, gain: 8 }), 'p.mp3');
+		expect(args[args.indexOf('-af') + 1]).toBe('highpass=f=80');
 	});
 });
 

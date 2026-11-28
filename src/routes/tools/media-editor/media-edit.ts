@@ -197,12 +197,14 @@ export const FADES = [0, 0.5, 1, 2];
 export type Rotation = 0 | 90 | 180 | 270;
 export const ROTATIONS: Rotation[] = [0, 90, 180, 270];
 
-/** 素材ごとの音の処理。ハイパス → ノイズ軽減 → 倍率 の順にかける */
+/** 素材ごとの音の処理。ハイパス → ノイズ軽減 → ゲート → 倍率 の順にかける */
 export type AudioSetting = {
 	noise: NoiseSetting;
 	gain: number;
 	/** 80 Hz 未満の低い音（空調・机の振動など）を切る */
 	highpass: boolean;
+	/** 話し声の合間など、小さな音だけの部分をさらに下げる（ノイズゲート） */
+	gate: boolean;
 };
 
 /** 素材ごとの映像の向き */
@@ -211,9 +213,61 @@ export type VideoSetting = { rotate: Rotation; flip: boolean };
 export const DEFAULT_AUDIO: AudioSetting = {
 	noise: { method: 'none', strength: 'medium' },
 	gain: 1,
-	highpass: false
+	highpass: false,
+	gate: false
 };
 export const DEFAULT_VIDEO: VideoSetting = { rotate: 0, flip: false };
+
+/** 音の処理のまとめた段階。詳細（ノイズ軽減・強さ・低音カット）を一式で決める */
+export type ProcessingLevel = 'none' | 'low' | 'medium' | 'high';
+
+export const PROCESSING_LEVELS: Record<
+	ProcessingLevel,
+	{ label: string; note: string; noise: NoiseSetting; highpass: boolean; gate: boolean }
+> = {
+	none: {
+		label: 'なし',
+		note: '処理しない',
+		noise: { method: 'none', strength: 'medium' },
+		highpass: false,
+		gate: false
+	},
+	low: {
+		label: '弱',
+		note: 'エアコンなどの鳴り続ける音を軽く減らす',
+		noise: { method: 'fft', strength: 'low' },
+		highpass: false,
+		gate: false
+	},
+	medium: {
+		label: '中',
+		note: '鳴り続ける音と周りの雑音を減らし、低音をカット（話し声向け）',
+		noise: { method: 'both', strength: 'medium' },
+		highpass: true,
+		gate: false
+	},
+	high: {
+		label: '強',
+		note: '中より強く減らし、話し声の合間の雑音も消す。声が不自然になることがある',
+		noise: { method: 'both', strength: 'high' },
+		highpass: true,
+		gate: true
+	}
+};
+
+/** 詳細の設定がどの段階に当たるか。どれとも違えば custom */
+export function processingLevelOf(audio: AudioSetting): ProcessingLevel | 'custom' {
+	for (const [key, level] of Object.entries(PROCESSING_LEVELS) as [
+		ProcessingLevel,
+		(typeof PROCESSING_LEVELS)[ProcessingLevel]
+	][]) {
+		const sameNoise =
+			level.noise.method === audio.noise.method &&
+			(level.noise.method === 'none' || level.noise.strength === audio.noise.strength);
+		if (sameNoise && level.highpass === audio.highpass && level.gate === audio.gate) return key;
+	}
+	return 'custom';
+}
 
 /** 書き出す1つの区間（素材の start〜end 秒）と、その素材・区間の設定 */
 export type Segment = {
@@ -251,13 +305,15 @@ export function noiseFilter({ method, strength }: NoiseSetting): string {
 	throw new Error('無効なノイズ軽減の方式です');
 }
 
-/** 素材の音の処理のフィルタ。処理しないなら anull */
+/** 素材の音の処理のフィルタ（倍率も含む）。処理しないなら anull */
 export function audioFilter(setting: AudioSetting): string {
 	if (!GAINS.includes(setting.gain)) throw new Error('無効な音量です');
 	const filters: string[] = [];
 	if (setting.highpass) filters.push('highpass=f=80');
 	const noise = noiseFilter(setting.noise);
 	if (noise !== 'anull') filters.push(noise);
+	// -40 dB ほどより小さい部分を、さらに約 30 dB 下げる（話し声の立ち上がりを削らないよう短く開く）
+	if (setting.gate) filters.push('agate=threshold=0.01:ratio=10:range=0.03:attack=5:release=250');
 	if (setting.gain !== 1) filters.push(`volume=${setting.gain}`);
 	return filters.length ? filters.join(',') : 'anull';
 }
@@ -437,7 +493,10 @@ export function buildEditArgs(segments: Segment[], plan: OutputPlan, output: str
 	return args;
 }
 
-/** 素材の音の処理を試聴するための、音声だけを MP3 にする引数 */
+/**
+ * 素材の音の処理を試聴するための、音声だけを MP3 にする引数。倍率は再生時にかけるため含めない
+ * （倍率を変えるたびに作り直さずに済む）
+ */
 export function buildPreviewArgs(input: string, audio: AudioSetting, output: string): string[] {
 	return [
 		'-hide_banner',
@@ -445,7 +504,7 @@ export function buildPreviewArgs(input: string, audio: AudioSetting, output: str
 		input,
 		'-vn',
 		'-af',
-		audioFilter(audio),
+		audioFilter({ ...audio, gain: 1 }),
 		'-c:a',
 		'libmp3lame',
 		'-b:a',

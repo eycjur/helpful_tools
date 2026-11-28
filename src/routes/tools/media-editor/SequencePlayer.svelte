@@ -4,6 +4,7 @@
 	import { fitFades, formatTime, type MediaKind } from './media-edit';
 	import { clipOffsets, locate, totalLength, type Clip } from './sequence';
 	import { orientStyle, processedAudioUrl, type Material } from './types';
+	import { resumePlayback, setPlaybackGain } from './playback-gain';
 
 	let {
 		kind,
@@ -103,6 +104,13 @@
 		return true;
 	}
 
+	/** 表示中の素材の音量の倍率。処理後の音には含めず、再生しながらかける（変えるとすぐ反映される） */
+	const gain = $derived((shownId === null ? undefined : materials.get(shownId))?.audio.gain ?? 1);
+	$effect(() => {
+		if (media) setPlaybackGain(media, gain);
+		if (dub) setPlaybackGain(dub, gain);
+	});
+
 	// 再生中にシーケンスを編集したら止める（区間の番号がずれるため）
 	$effect(() => {
 		void clips;
@@ -158,6 +166,8 @@
 		if (!shown || !playing) return;
 		// 再生を始める前にフェードの音量にしておく（次の tick まで全音量で鳴らさない）
 		applyFade(clip, time);
+		setPlaybackGain(media, material.audio.gain);
+		if (dubbing && dub) setPlaybackGain(dub, material.audio.gain);
 		await Promise.all([media.play(), dubbing ? dub?.play() : null]).catch(() => stop());
 	}
 
@@ -212,6 +222,8 @@
 
 	async function play() {
 		if (!clips.length) return;
+		// Safari では、再生ボタンの操作の中で同期的に動かさないと Web Audio が止まったままになる
+		resumePlayback();
 		const start = playhead >= total - 0.01 ? 0 : playhead;
 		const found = locate(clips, start);
 		if (!found) return;
