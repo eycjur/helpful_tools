@@ -82,5 +82,6 @@ describe('Hexダンプ', () => {
 			if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
 			else Reflect.deleteProperty(navigator, 'clipboard');
 		}
-	});
+		// 128行分のバイトを1つずつ要素にするため jsdom では重く、全テストを並べて動かすと既定の5秒を超えることがある
+	}, 15000);
 });
