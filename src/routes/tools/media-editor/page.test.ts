@@ -89,17 +89,17 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 	await fireEvent.change(within(firstCard).getAllByRole('combobox')[0], {
 		target: { value: 'rnnoise' }
 	});
-	await within(firstCard).findByText('ノイズ軽減後');
+	await within(firstCard).findByText('ノイズ軽減後の音を再生・表示しています');
 	expect(screen.getByText('ノイズ軽減を設定した素材は、軽減後の音で再生します')).toBeTruthy();
 	expect(writeFile).toHaveBeenCalledWith('rnnoise.rnnn', new Uint8Array([9]));
-	expect(within(firstCard).getByText('ノイズ軽減後の音量を表示しています')).toBeTruthy();
+	expect(within(firstCard).getByText('ノイズ軽減後の音を再生・表示しています')).toBeTruthy();
 
 	// 2つ目の素材にも RNNoise を設定する（モデルを2回書き込んでも失敗しない）
 	const secondCard = screen.getAllByRole('listitem')[1].parentElement!;
 	await fireEvent.change(within(secondCard).getAllByRole('combobox')[0], {
 		target: { value: 'rnnoise' }
 	});
-	await within(secondCard).findByText('ノイズ軽減後');
+	await within(secondCard).findByText('ノイズ軽減後の音を再生・表示しています');
 	expect(within(secondCard).queryByText(/detached/)).toBeNull();
 	expect(writeFile.mock.calls.filter(([path]) => path === 'rnnoise.rnnn')).toHaveLength(2);
 	await fireEvent.change(within(secondCard).getAllByRole('combobox')[0], {

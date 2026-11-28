@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Icon from '@iconify/svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { formatSize } from '../_shared/format-size';
 	import {
 		formatTime,
@@ -37,7 +38,48 @@
 	const duration = $derived(material.probe?.duration ?? null);
 	const ready = $derived(duration !== null && !material.error);
 	const hasAudio = $derived(material.probe?.hasAudio ?? false);
-	const previewIsCurrent = $derived(processedAudioUrl(material) !== null);
+	/** 素材の試聴に流す音。ノイズ軽減後の音があればそれ、なければ元の音 */
+	const listenUrl = $derived(processedAudioUrl(material) ?? material.url);
+
+	let audio = $state<HTMLAudioElement | undefined>();
+	let listening = $state(false);
+	let time = $state(0);
+
+	// 流す音が変わったら（軽減後の音ができた・設定を変えた）、同じ位置から流し直す
+	$effect(() => {
+		const url = listenUrl;
+		const el = audio;
+		untrack(() => {
+			if (!el || el.getAttribute('src') === url) return;
+			const at = el.currentTime;
+			const resume = !el.paused;
+			el.setAttribute('src', url);
+			el.addEventListener(
+				'loadedmetadata',
+				() => {
+					el.currentTime = at;
+					if (resume) void el.play().catch(() => {});
+				},
+				{ once: true }
+			);
+		});
+	});
+
+	function toggleListen() {
+		if (!audio) return;
+		if (audio.paused) void audio.play().catch(() => (listening = false));
+		else audio.pause();
+	}
+
+	/** 音量のグラフをクリックした位置へ動かす（再生中も止めずに動かす） */
+	function seek(e: MouseEvent) {
+		if (!audio || duration === null) return;
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const ratio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0;
+		audio.currentTime = time = Math.max(0, Math.min(1, ratio)) * duration;
+	}
+
+	onDestroy(() => audio?.pause());
 
 	function onDragStart(e: DragEvent) {
 		if (!ready || !e.dataTransfer) return;
@@ -81,29 +123,58 @@
 	{:else if duration === null}
 		<p class="text-xs text-gray-500">素材の情報を読み取り中...</p>
 	{:else}
-		<!-- 音量のグラフからもシーケンスへドラッグできる -->
-		<div
-			role="presentation"
-			draggable={ready && !disabled}
-			ondragstart={onDragStart}
-			title="シーケンスへドラッグして追加できます"
-			class="mb-2 h-10 rounded bg-gray-50 {ready && !disabled ? 'cursor-grab' : ''}"
-		>
+		<div class="mb-2 flex items-center gap-2">
 			{#if hasAudio}
-				<Waveform
-					levels={displayLevels(material)}
-					start={0}
-					end={duration}
-					color={materialColor(material.id)}
-				/>
-			{:else}
-				<p class="px-2 py-3 text-xs text-gray-500">音声なし</p>
+				<button
+					onclick={toggleListen}
+					aria-label={listening ? '素材の一時停止' : '素材を再生'}
+					class="shrink-0 rounded-full border border-gray-300 p-1 text-gray-700 hover:bg-gray-50"
+				>
+					<Icon icon={listening ? 'mdi:pause' : 'mdi:play'} class="h-4 w-4" />
+				</button>
+				<audio
+					bind:this={audio}
+					preload="metadata"
+					onplay={() => (listening = true)}
+					onpause={() => (listening = false)}
+					ontimeupdate={() => (time = audio?.currentTime ?? 0)}
+					class="hidden"
+				></audio>
+			{/if}
+			<!-- クリックで再生位置を動かし、ドラッグでシーケンスへ追加する -->
+			<div
+				role="presentation"
+				draggable={ready && !disabled}
+				ondragstart={onDragStart}
+				onclick={hasAudio ? seek : undefined}
+				title="クリックで再生位置を移動、ドラッグでシーケンスへ追加"
+				class="relative h-10 min-w-0 flex-1 rounded bg-gray-50 {ready && !disabled
+					? 'cursor-pointer'
+					: ''}"
+			>
+				{#if hasAudio}
+					<Waveform
+						levels={displayLevels(material)}
+						start={0}
+						end={duration}
+						color={materialColor(material.id)}
+					/>
+					<div
+						class="pointer-events-none absolute inset-y-0 w-0.5 bg-red-500"
+						style="left: {(time / duration) * 100}%"
+					></div>
+				{:else}
+					<p class="px-2 py-3 text-xs text-gray-500">音声なし</p>
+				{/if}
+			</div>
+			{#if hasAudio}
+				<span class="shrink-0 font-mono text-xs text-gray-600">{formatTime(time)}</span>
 			{/if}
 		</div>
 		{#if hasAudio && !material.levels}
 			<p class="mb-2 text-xs text-gray-500">音量のグラフを作成中...</p>
 		{:else if hasAudio && material.preview && displayLevels(material) === material.preview.levels}
-			<p class="mb-2 text-xs text-gray-500">ノイズ軽減後の音量を表示しています</p>
+			<p class="mb-2 text-xs text-gray-500">ノイズ軽減後の音を再生・表示しています</p>
 		{/if}
 
 		{#if hasAudio}
@@ -161,20 +232,6 @@
 			{/if}
 			{#if material.previewError}
 				<p class="mt-1 text-xs text-red-600">{material.previewError}</p>
-			{/if}
-			{#if material.preview && material.noise.method !== 'none'}
-				<div class="mt-2 grid gap-2 text-xs sm:grid-cols-2">
-					<div>
-						<p class="mb-1 text-gray-600">元の音</p>
-						<audio src={material.url} controls preload="none" class="w-full"></audio>
-					</div>
-					<div>
-						<p class="mb-1 text-gray-600">
-							ノイズ軽減後{previewIsCurrent ? '' : '（設定を変えたため古い結果です）'}
-						</p>
-						<audio src={material.preview.url} controls class="w-full"></audio>
-					</div>
-				</div>
 			{/if}
 		{/if}
 	{/if}
