@@ -125,12 +125,16 @@
 		return null;
 	}
 
+	/**
+	 * FFmpeg の writeFile はデータのバッファを Worker へ転送し、元のバッファは使えなくなる。
+	 * そのため取得したモデルはここで持ち続け、書き込むたびに複製を渡す
+	 */
 	async function loadModel(): Promise<Uint8Array> {
-		if (model) return model;
+		if (model) return model.slice();
 		const res = await fetch(modelUrl, { signal: lifecycle.signal });
 		if (!res.ok) throw new Error(`ノイズ軽減のモデルを読み込めませんでした（${res.status}）`);
 		model = new Uint8Array(await res.arrayBuffer());
-		return model;
+		return model.slice();
 	}
 
 	/** RNNoise を使うときだけ、モデルを FFmpeg に書き込む */
@@ -242,24 +246,34 @@
 		m.previewing = true;
 		m.previewError = '';
 		try {
-			const blob = await background.run(async (ctx) => {
+			const made = await background.run(async (ctx) => {
 				const current = live(id);
 				if (!current) return null;
 				const out = `preview${id}.mp3`;
+				const pcm = `preview${id}.pcm`;
 				try {
 					await prepareNoise(ctx, [noise]);
 					const args = buildPreviewArgs(await ctx.mount(id, current.file), noise, out);
 					if ((await ctx.exec(args)) !== 0) throw new Error('試聴用の音声を作れませんでした');
-					return new Blob([new Uint8Array(await ctx.readFile(out))], { type: 'audio/mpeg' });
+					const blob = new Blob([new Uint8Array(await ctx.readFile(out))], {
+						type: 'audio/mpeg'
+					});
+					// 軽減後の音の音量のグラフ（MP3 は2チャンネルまでなので、元がモノラルでなければ2で読む）
+					const channels = current.probe?.audioChannels === 1 ? 1 : 2;
+					let levels: Float32Array | null = null;
+					if ((await ctx.exec(waveformArgs(out, pcm, channels))) === 0)
+						levels = computeLevels(await ctx.readFile(pcm), channels);
+					return { blob, levels };
 				} finally {
 					await ctx.deleteFile(out);
+					await ctx.deleteFile(pcm);
 					await ctx.deleteFile(RNNOISE_MODEL);
 				}
 			});
 			const current = live(id);
-			if (!current || !blob) return;
+			if (!current || !made) return;
 			if (current.preview) URL.revokeObjectURL(current.preview.url);
-			current.preview = { url: URL.createObjectURL(blob), noise };
+			current.preview = { url: URL.createObjectURL(made.blob), noise, levels: made.levels };
 		} catch (err) {
 			const current = live(id);
 			if (current && !lifecycle.signal.aborted)

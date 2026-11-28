@@ -13,7 +13,7 @@ export type Material = {
 	levels: Float32Array | null;
 	noise: NoiseSetting;
 	/** ノイズ軽減した音声（試聴とシーケンスのプレビューに使う）。設定を変えたら作り直す */
-	preview: { url: string; noise: NoiseSetting } | null;
+	preview: { url: string; noise: NoiseSetting; levels: Float32Array | null } | null;
 	previewing: boolean;
 	previewError: string;
 };
@@ -29,4 +29,12 @@ export function sameNoise(a: NoiseSetting, b: NoiseSetting): boolean {
 export function processedAudioUrl(material: Material): string | null {
 	const { noise, preview } = material;
 	return noise.method !== 'none' && preview && sameNoise(preview.noise, noise) ? preview.url : null;
+}
+
+/** 音量のグラフに使う値。いまの設定でノイズ軽減した音があればその音量、なければ元の音量 */
+export function displayLevels(material: Material): Float32Array | null {
+	const { noise, preview } = material;
+	if (noise.method !== 'none' && preview?.levels && sameNoise(preview.noise, noise))
+		return preview.levels;
+	return material.levels;
 }

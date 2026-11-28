@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { formatTime } from './media-edit';
 	import { clipLength, clipOffsets, dropIndex, totalLength, type Clip } from './sequence';
-	import { MATERIAL_DRAG_TYPE, type Material } from './types';
+	import { displayLevels, MATERIAL_DRAG_TYPE, type Material } from './types';
 	import Waveform from './Waveform.svelte';
 
 	let {
@@ -239,7 +239,7 @@
 					>
 						<div class="pointer-events-none absolute inset-0 top-4 px-2">
 							<Waveform
-								levels={material?.levels ?? null}
+								levels={material ? displayLevels(material) : null}
 								start={clip.start}
 								end={clip.end}
 								color={colorOf(clip.materialId)}

@@ -18,7 +18,11 @@ vi.mock('@ffmpeg/ffmpeg', () => ({
 		on = (_: string, fn: (e: { message: string }) => void) => (this.log = fn);
 		createDir = vi.fn().mockResolvedValue(true);
 		mount = mount;
-		writeFile = writeFile;
+		// 本物と同じく、書き込んだデータのバッファを転送して使えなくする
+		writeFile = vi.fn(async (path: string, data: Uint8Array) => {
+			writeFile(path, data.slice());
+			structuredClone(data, { transfer: [data.buffer] });
+		});
 		deleteFile = vi.fn().mockResolvedValue(true);
 		readFile = vi.fn(async (path: string) =>
 			path.endsWith('.pcm') ? new Uint8Array(320) : new Uint8Array([1, 2, 3])
@@ -88,6 +92,19 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 	await within(firstCard).findByText('ノイズ軽減後');
 	expect(screen.getByText('ノイズ軽減を設定した素材は、軽減後の音で再生します')).toBeTruthy();
 	expect(writeFile).toHaveBeenCalledWith('rnnoise.rnnn', new Uint8Array([9]));
+	expect(within(firstCard).getByText('ノイズ軽減後の音量を表示しています')).toBeTruthy();
+
+	// 2つ目の素材にも RNNoise を設定する（モデルを2回書き込んでも失敗しない）
+	const secondCard = screen.getAllByRole('listitem')[1].parentElement!;
+	await fireEvent.change(within(secondCard).getAllByRole('combobox')[0], {
+		target: { value: 'rnnoise' }
+	});
+	await within(secondCard).findByText('ノイズ軽減後');
+	expect(within(secondCard).queryByText(/detached/)).toBeNull();
+	expect(writeFile.mock.calls.filter(([path]) => path === 'rnnoise.rnnn')).toHaveLength(2);
+	await fireEvent.change(within(secondCard).getAllByRole('combobox')[0], {
+		target: { value: 'none' }
+	});
 
 	// キーボードで区間を入れ替え、同じ素材をもう1つ追加してから削除する
 	await fireEvent.keyDown(screen.getByRole('button', { name: /区間 1: a\.wav/ }), {

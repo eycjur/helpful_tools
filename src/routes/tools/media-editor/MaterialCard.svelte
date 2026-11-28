@@ -9,7 +9,7 @@
 		type NoiseSetting,
 		type NoiseStrength
 	} from './media-edit';
-	import { MATERIAL_DRAG_TYPE, processedAudioUrl, type Material } from './types';
+	import { displayLevels, MATERIAL_DRAG_TYPE, processedAudioUrl, type Material } from './types';
 	import Waveform from './Waveform.svelte';
 
 	let {
@@ -84,13 +84,15 @@
 			class="mb-2 h-10 rounded bg-gray-50 {ready && !disabled ? 'cursor-grab' : ''}"
 		>
 			{#if hasAudio}
-				<Waveform levels={material.levels} start={0} end={duration} />
+				<Waveform levels={displayLevels(material)} start={0} end={duration} />
 			{:else}
 				<p class="px-2 py-3 text-xs text-gray-500">音声なし</p>
 			{/if}
 		</div>
 		{#if hasAudio && !material.levels}
 			<p class="mb-2 text-xs text-gray-500">音量のグラフを作成中...</p>
+		{:else if hasAudio && material.preview && displayLevels(material) === material.preview.levels}
+			<p class="mb-2 text-xs text-gray-500">ノイズ軽減後の音量を表示しています</p>
 		{/if}
 
 		{#if hasAudio}

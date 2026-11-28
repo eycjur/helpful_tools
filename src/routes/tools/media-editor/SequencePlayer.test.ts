@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ProbeInfo } from './media-edit';
 import SequencePlayer from './SequencePlayer.svelte';
-import { processedAudioUrl, type Material } from './types';
+import { displayLevels, processedAudioUrl, type Material } from './types';
 
 const probe: ProbeInfo = {
 	duration: 5,
@@ -23,7 +23,11 @@ function material(overrides: Partial<Material>): Material {
 		error: '',
 		levels: null,
 		noise: { method: 'rnnoise', strength: 'medium' },
-		preview: { url: 'blob:processed', noise: { method: 'rnnoise', strength: 'medium' } },
+		preview: {
+			url: 'blob:processed',
+			noise: { method: 'rnnoise', strength: 'medium' },
+			levels: null
+		},
 		previewing: false,
 		previewError: '',
 		...overrides
@@ -39,6 +43,38 @@ it('ノイズ軽減後の音は、設定が今のものと同じときだけ使�
 	).toBeNull();
 	expect(processedAudioUrl(material({ noise: { method: 'none', strength: 'medium' } }))).toBeNull();
 	expect(processedAudioUrl(material({ preview: null }))).toBeNull();
+});
+
+it('音量のグラフは、いまの設定で軽減した音の音量があればそれを使う', () => {
+	const original = new Float32Array([1]);
+	const processed = new Float32Array([0.5]);
+	const preview = { url: 'blob:p', noise: { method: 'fft' as const, strength: 'low' as const } };
+	const noise = preview.noise;
+	expect(
+		displayLevels(material({ levels: original, noise, preview: { ...preview, levels: processed } }))
+	).toBe(processed);
+	// 設定が変わった・軽減しない・軽減後のグラフがないときは元の音量
+	expect(
+		displayLevels(
+			material({
+				levels: original,
+				noise: { method: 'fft', strength: 'high' },
+				preview: { ...preview, levels: processed }
+			})
+		)
+	).toBe(original);
+	expect(
+		displayLevels(
+			material({
+				levels: original,
+				noise: { method: 'none', strength: 'low' },
+				preview: { ...preview, levels: processed }
+			})
+		)
+	).toBe(original);
+	expect(
+		displayLevels(material({ levels: original, noise, preview: { ...preview, levels: null } }))
+	).toBe(original);
 });
 
 it('動画では映像を消音にし、ノイズ軽減後の音を並べて再生する', async () => {
