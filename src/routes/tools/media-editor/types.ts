@@ -38,3 +38,10 @@ export function displayLevels(material: Material): Float32Array | null {
 		return preview.levels;
 	return material.levels;
 }
+
+const MATERIAL_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4'];
+
+/** 素材ごとの色。素材カードとシーケンスの区間で同じ色にして、どの素材の区間か分かるようにする */
+export function materialColor(materialId: number): string {
+	return MATERIAL_COLORS[materialId % MATERIAL_COLORS.length];
+}

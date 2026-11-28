@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { formatTime } from './media-edit';
 	import { clipLength, clipOffsets, dropIndex, totalLength, type Clip } from './sequence';
-	import { displayLevels, MATERIAL_DRAG_TYPE, type Material } from './types';
+	import { displayLevels, MATERIAL_DRAG_TYPE, materialColor, type Material } from './types';
 	import Waveform from './Waveform.svelte';
 
 	let {
@@ -29,8 +29,6 @@
 		onRemove: (index: number) => void;
 		onDropMaterial: (materialId: number, index: number) => void;
 	} = $props();
-
-	const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4'];
 
 	let viewport = $state(0);
 	let zoom = $state(1);
@@ -64,10 +62,6 @@
 	const ticks = $derived(
 		Array.from({ length: Math.floor(total / tickStep) + 1 }, (_, i) => i * tickStep)
 	);
-
-	function colorOf(materialId: number): string {
-		return COLORS[materialId % COLORS.length];
-	}
 
 	function xOf(e: PointerEvent | DragEvent): number {
 		return e.clientX - (track?.getBoundingClientRect().left ?? 0);
@@ -242,12 +236,12 @@
 								levels={material ? displayLevels(material) : null}
 								start={clip.start}
 								end={clip.end}
-								color={colorOf(clip.materialId)}
+								color={materialColor(clip.materialId)}
 							/>
 						</div>
 						<p
 							class="pointer-events-none truncate px-2 text-[11px] leading-4 text-gray-700"
-							style="background: {colorOf(clip.materialId)}22"
+							style="background: {materialColor(clip.materialId)}22"
 						>
 							{material?.file.name}
 						</p>

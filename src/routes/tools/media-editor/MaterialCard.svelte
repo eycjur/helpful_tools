@@ -9,7 +9,13 @@
 		type NoiseSetting,
 		type NoiseStrength
 	} from './media-edit';
-	import { displayLevels, MATERIAL_DRAG_TYPE, processedAudioUrl, type Material } from './types';
+	import {
+		displayLevels,
+		MATERIAL_DRAG_TYPE,
+		materialColor,
+		processedAudioUrl,
+		type Material
+	} from './types';
 	import Waveform from './Waveform.svelte';
 
 	let {
@@ -84,7 +90,12 @@
 			class="mb-2 h-10 rounded bg-gray-50 {ready && !disabled ? 'cursor-grab' : ''}"
 		>
 			{#if hasAudio}
-				<Waveform levels={displayLevels(material)} start={0} end={duration} />
+				<Waveform
+					levels={displayLevels(material)}
+					start={0}
+					end={duration}
+					color={materialColor(material.id)}
+				/>
 			{:else}
 				<p class="px-2 py-3 text-xs text-gray-500">音声なし</p>
 			{/if}
