@@ -2,8 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { afterEach, expect, it, vi } from 'vitest';
 import Page from './+page.svelte';
 
-const { exportExec, writeFile, mount, terminate } = vi.hoisted(() => ({
+const { exportExec, previewExec, writeFile, mount, terminate } = vi.hoisted(() => ({
 	exportExec: vi.fn(),
+	previewExec: vi.fn(),
 	writeFile: vi.fn(),
 	mount: vi.fn(),
 	terminate: vi.fn()
@@ -41,6 +42,7 @@ vi.mock('@ffmpeg/ffmpeg', () => ({
 				this.log?.({ message: '[silencedetect @ 0x1] silence_start: 7' });
 				return 0;
 			}
+			if (args.includes('-af') && args.includes('libmp3lame')) previewExec(args);
 			if (args.includes('s16le') || args.includes('-af')) return 0;
 			return exportExec(args, this.log);
 		};
@@ -96,7 +98,7 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 	await fireEvent.change(within(firstCard).getAllByRole('combobox')[0], {
 		target: { value: 'rnnoise' }
 	});
-	await within(firstCard).findByText('処理後の音を再生・表示しています');
+	await within(firstCard).findByText('処理後の音を再生・表示しています', {}, { timeout: 3000 });
 	expect(screen.getByText('ノイズ軽減・音量を設定した素材は、処理後の音で再生します')).toBeTruthy();
 	expect(writeFile).toHaveBeenCalledWith('rnnoise.rnnn', new Uint8Array([9]));
 	expect(within(firstCard).getByText('処理後の音を再生・表示しています')).toBeTruthy();
@@ -106,7 +108,7 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 	await fireEvent.change(within(secondCard).getAllByRole('combobox')[0], {
 		target: { value: 'rnnoise' }
 	});
-	await within(secondCard).findByText('処理後の音を再生・表示しています');
+	await within(secondCard).findByText('処理後の音を再生・表示しています', {}, { timeout: 3000 });
 	expect(within(secondCard).queryByText(/detached/)).toBeNull();
 	expect(writeFile.mock.calls.filter(([path]) => path === 'rnnoise.rnnn')).toHaveLength(2);
 	await fireEvent.change(within(secondCard).getAllByRole('combobox')[0], {
@@ -225,4 +227,32 @@ it('無音カットで区間を追加し、元に戻す・やり直し・キー�
 	expect(args[args.indexOf('-filter_complex') + 1]).toMatch(
 		/concat=n=3:v=0:a=1,loudnorm=I=-16:TP=-1\.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo\[aout\]$/
 	);
+});
+
+it('設定を続けて変えたときは、最後の設定だけで処理後の音を作る', async () => {
+	vi.stubGlobal(
+		'URL',
+		class extends URL {
+			static createObjectURL = vi.fn(() => 'blob:media');
+			static revokeObjectURL = vi.fn();
+		}
+	);
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		}
+	);
+	const { container } = render(Page);
+	await fireEvent.change(container.querySelector('input[type="file"]')!, {
+		target: { files: [audioFile('a.wav')] }
+	});
+	await screen.findByRole('button', { name: /区間 1: a\.wav/ });
+	const gain = screen.getByLabelText('音量');
+	for (const value of ['2', '4', '8']) await fireEvent.change(gain, { target: { value } });
+	await screen.findByText('処理後の音を再生・表示しています', {}, { timeout: 3000 });
+	expect(previewExec).toHaveBeenCalledTimes(1);
+	expect(previewExec.mock.calls[0][0]).toContain('volume=8');
 });

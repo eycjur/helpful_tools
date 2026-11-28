@@ -91,6 +91,10 @@
 	let message = $state('');
 	let dragOver = $state(false);
 	let model: Uint8Array | null = null;
+	/** 設定を変えてから処理後の音を作り始めるまでの待ち時間 */
+	const PREVIEW_DELAY_MS = 800;
+	/** 素材ごとの待ちのタイマー（画面には出さないのでリアクティブにしない） */
+	const previewTimers: Record<number, ReturnType<typeof setTimeout>> = {};
 	let player = $state<{ toggle(): void } | undefined>();
 	let playing = $state(false);
 
@@ -134,6 +138,8 @@
 	});
 
 	function revokeMaterial(m: Material) {
+		clearTimeout(previewTimers[m.id]);
+		delete previewTimers[m.id];
 		URL.revokeObjectURL(m.url);
 		if (m.preview) URL.revokeObjectURL(m.preview.url);
 	}
@@ -327,8 +333,14 @@
 		if (!m) return;
 		m.audio = { ...m.audio, ...change };
 		revokeResult();
-		// 試聴とプレビューに使う、処理後の音をバックグラウンドで作る
-		if (needsProcessing(m.audio)) void makePreview(id);
+		// 試聴とプレビューに使う、処理後の音をバックグラウンドで作る。選択肢を続けて試すときに
+		// 途中の設定まで処理しないよう、最後の変更から少し待ってから始める
+		clearTimeout(previewTimers[id]);
+		previewTimers[id] = setTimeout(() => {
+			delete previewTimers[id];
+			const current = live(id);
+			if (current && needsProcessing(current.audio)) void makePreview(id);
+		}, PREVIEW_DELAY_MS);
 	}
 
 	function setVideo(id: number, change: Partial<VideoSetting>) {
