@@ -192,15 +192,42 @@ export type NoiseSetting = { method: NoiseMethod; strength: NoiseStrength };
 
 /** 音量の倍率の選択肢（FFmpeg の引数に使うため、この中の値だけを受け付ける） */
 export const GAINS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
+/** フェードの長さ（秒）の選択肢 */
+export const FADES = [0, 0.5, 1, 2];
+export type Rotation = 0 | 90 | 180 | 270;
+export const ROTATIONS: Rotation[] = [0, 90, 180, 270];
 
-/** 書き出す1つの区間（素材の start〜end 秒）と、その素材のノイズ軽減・音量の設定 */
+/** 素材ごとの音の処理。ハイパス → ノイズ軽減 → 音量を揃える → 倍率 の順にかける */
+export type AudioSetting = {
+	noise: NoiseSetting;
+	gain: number;
+	/** 80 Hz 未満の低い音（空調・机の振動など）を切る */
+	highpass: boolean;
+	/** 音量を一定の大きさ（-16 LUFS）に揃える */
+	normalize: boolean;
+};
+
+/** 素材ごとの映像の向き */
+export type VideoSetting = { rotate: Rotation; flip: boolean };
+
+export const DEFAULT_AUDIO: AudioSetting = {
+	noise: { method: 'none', strength: 'medium' },
+	gain: 1,
+	highpass: false,
+	normalize: false
+};
+export const DEFAULT_VIDEO: VideoSetting = { rotate: 0, flip: false };
+
+/** 書き出す1つの区間（素材の start〜end 秒）と、その素材・区間の設定 */
 export type Segment = {
 	input: string;
 	start: number;
 	end: number;
 	probe: ProbeInfo;
-	noise: NoiseSetting;
-	gain: number;
+	audio: AudioSetting;
+	video: VideoSetting;
+	fadeIn: number;
+	fadeOut: number;
 };
 
 export type OutputPlan =
@@ -220,12 +247,29 @@ export function noiseFilter({ method, strength }: NoiseSetting): string {
 	throw new Error('無効なノイズ軽減の方式です');
 }
 
-/** ノイズ軽減の後に音量を変えるフィルタ */
-export function audioFilter(noise: NoiseSetting, gain: number): string {
-	if (!GAINS.includes(gain)) throw new Error('無効な音量です');
-	const filter = noiseFilter(noise);
-	if (gain === 1) return filter;
-	return filter === 'anull' ? `volume=${gain}` : `${filter},volume=${gain}`;
+/** 素材の音の処理のフィルタ。処理しないなら anull */
+export function audioFilter(setting: AudioSetting): string {
+	if (!GAINS.includes(setting.gain)) throw new Error('無効な音量です');
+	const filters: string[] = [];
+	if (setting.highpass) filters.push('highpass=f=80');
+	const noise = noiseFilter(setting.noise);
+	if (noise !== 'anull') filters.push(noise);
+	// loudnorm は 192 kHz で出力するため、48 kHz に戻す（aresample だとチャンネル配置を決められず失敗することがある）
+	if (setting.normalize)
+		filters.push('loudnorm=I=-16:TP=-1.5:LRA=11', 'aformat=sample_rates=48000');
+	if (setting.gain !== 1) filters.push(`volume=${setting.gain}`);
+	return filters.length ? filters.join(',') : 'anull';
+}
+
+/** 映像の向きを直すフィルタ（回転は時計回り）。直さないなら null */
+export function orientFilter({ rotate, flip }: VideoSetting): string | null {
+	if (!ROTATIONS.includes(rotate)) throw new Error('無効な回転です');
+	const filters: string[] = [];
+	if (rotate === 90) filters.push('transpose=1');
+	if (rotate === 180) filters.push('hflip', 'vflip');
+	if (rotate === 270) filters.push('transpose=2');
+	if (flip) filters.push('hflip');
+	return filters.length ? filters.join(',') : null;
 }
 
 function seconds(value: number): string {
@@ -241,15 +285,42 @@ function checkedEnd(segment: Segment): number {
 	return end;
 }
 
+/** フェードを区間に収める（イン・アウト合わせて区間より長ければ、比率を保って縮める）。プレビュー・表示でも使う */
+export function fitFades(fadeIn: number, fadeOut: number, length: number): [number, number] {
+	const total = fadeIn + fadeOut;
+	const scale = total > length ? length / total : 1;
+	return [fadeIn * scale, fadeOut * scale];
+}
+
+/** フェードの長さを選択肢から確かめ、区間に収める */
+function fadeLengths(segment: Segment, length: number): [number, number] {
+	if (!FADES.includes(segment.fadeIn) || !FADES.includes(segment.fadeOut))
+		throw new Error('無効なフェードの長さです');
+	return fitFades(segment.fadeIn, segment.fadeOut, length);
+}
+
+/** フェードのフィルタ（音声は afade、映像は fade）。かけないなら空 */
+function fadeFilters(name: 'afade' | 'fade', fadeIn: number, fadeOut: number, length: number) {
+	const filters: string[] = [];
+	if (fadeIn > 0) filters.push(`${name}=t=in:st=0:d=${seconds(fadeIn)}`);
+	if (fadeOut > 0)
+		filters.push(`${name}=t=out:st=${seconds(length - fadeOut)}:d=${seconds(fadeOut)}`);
+	return filters;
+}
+
 /**
- * 映像を再エンコードせずに残せるか（区間が1つで先頭から始まり、出力形式にそのまま入れられるコーデック）。
- * 途中から始めると、コピーした映像は直前のキーフレームから始まり音声とずれるため再エンコードする
+ * 映像を再エンコードせずに残せるか（区間が1つで先頭から始まり、出力形式にそのまま入れられるコーデックで、
+ * 向きの変更・フェードがない）。途中から始めると、コピーした映像は直前のキーフレームから始まり音声とずれるため再エンコードする
  */
 export function canCopyVideo(segments: Segment[], format: VideoFormat): boolean {
-	const codec = segments[0]?.probe.videoCodec;
+	const first = segments[0];
+	const codec = first?.probe.videoCodec;
 	return (
 		segments.length === 1 &&
-		segments[0].start === 0 &&
+		first.start === 0 &&
+		first.fadeIn === 0 &&
+		first.fadeOut === 0 &&
+		orientFilter(first.video) === null &&
 		codec !== null &&
 		VIDEO_OUTPUT[format].copyable.includes(codec)
 	);
@@ -260,7 +331,7 @@ function even(value: number): number {
 }
 
 /**
- * 区間ごとにカット（入力ごとの -ss / -t）してノイズ軽減をかけ、concat で結合する引数
+ * 区間ごとにカット（入力ごとの -ss / -t）して音の処理・フェードをかけ、concat で結合する引数
  */
 export function buildEditArgs(segments: Segment[], plan: OutputPlan, output: string): string[] {
 	if (!segments.length) throw new Error('シーケンスが空です');
@@ -269,17 +340,24 @@ export function buildEditArgs(segments: Segment[], plan: OutputPlan, output: str
 
 	const args = ['-hide_banner'];
 	const lengths: number[] = [];
+	const fades: [number, number][] = [];
 	for (const segment of segments) {
 		const end = checkedEnd(segment);
-		lengths.push(end - segment.start);
+		const length = end - segment.start;
+		lengths.push(length);
+		fades.push(fadeLengths(segment, length));
 		if (segment.start > 0) args.push('-ss', seconds(segment.start));
-		args.push('-t', seconds(end - segment.start), '-i', segment.input);
+		args.push('-t', seconds(length), '-i', segment.input);
 	}
 	const n = segments.length;
 	const chains: string[] = [];
-	/** 区間 i の音声（ノイズ軽減済み）のラベル */
+	/** 区間 i の音声（処理・フェード済み）のラベル */
 	const audioOf = (i: number) => {
-		chains.push(`[${i}:a:0]${audioFilter(segments[i].noise, segments[i].gain)}[a${i}]`);
+		const filters = [
+			audioFilter(segments[i].audio),
+			...fadeFilters('afade', ...fades[i], lengths[i])
+		].filter((f, j, all) => f !== 'anull' || all.length === 1);
+		chains.push(`[${i}:a:0]${filters.join(',')}[a${i}]`);
 		return `[a${i}]`;
 	};
 
@@ -311,20 +389,30 @@ export function buildEditArgs(segments: Segment[], plan: OutputPlan, output: str
 		return args;
 	}
 
-	// 結合や形式の変換では映像を再エンコードする。大きさは1本目に揃え、余白は黒で埋める
-	const first = segments[0].probe;
-	if (first.width === null || first.height === null)
+	// 結合や形式の変換では映像を再エンコードする。大きさは1本目（向きを直した後）に揃え、余白は黒で埋める
+	const first = segments[0];
+	if (first.probe.width === null || first.probe.height === null)
 		throw new Error('映像の大きさを読み取れませんでした');
-	const w = even(first.width);
-	const h = even(first.height);
+	const sideways = first.video.rotate === 90 || first.video.rotate === 270;
+	const w = even(sideways ? first.probe.height : first.probe.width);
+	const h = even(sideways ? first.probe.width : first.probe.height);
 	// フレームレートの異なる映像を concat すると FFmpeg.wasm が止まるため、1本目に揃える
-	const fps = first.fps !== null && first.fps > 0 && first.fps <= 240 ? first.fps : 30;
+	const fps =
+		first.probe.fps !== null && first.probe.fps > 0 && first.probe.fps <= 240
+			? first.probe.fps
+			: 30;
 	const withAudio = segments.some((s) => s.probe.hasAudio);
 	let concatInputs = '';
 	segments.forEach((segment, i) => {
-		chains.push(
-			`[${i}:v:0]scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}[v${i}]`
-		);
+		const filters = [
+			orientFilter(segment.video),
+			`scale=${w}:${h}:force_original_aspect_ratio=decrease`,
+			`pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2`,
+			'setsar=1',
+			`fps=${fps}`,
+			...fadeFilters('fade', ...fades[i], lengths[i])
+		].filter((f) => f !== null);
+		chains.push(`[${i}:v:0]${filters.join(',')}[v${i}]`);
 		concatInputs += `[v${i}]`;
 		if (!withAudio) return;
 		if (segment.probe.hasAudio) {
@@ -344,26 +432,83 @@ export function buildEditArgs(segments: Segment[], plan: OutputPlan, output: str
 	return args;
 }
 
-/** 素材のノイズ軽減・音量の変更を試聴するための、音声だけを MP3 にする引数 */
-export function buildPreviewArgs(
-	input: string,
-	noise: NoiseSetting,
-	gain: number,
-	output: string
-): string[] {
+/** 素材の音の処理を試聴するための、音声だけを MP3 にする引数 */
+export function buildPreviewArgs(input: string, audio: AudioSetting, output: string): string[] {
 	return [
 		'-hide_banner',
 		'-i',
 		input,
 		'-vn',
 		'-af',
-		audioFilter(noise, gain),
+		audioFilter(audio),
 		'-c:a',
 		'libmp3lame',
 		'-b:a',
 		'128k',
 		output
 	];
+}
+
+/** 無音とみなす音量と長さ */
+export const SILENCE_DB = -40;
+export const SILENCE_SECONDS = 0.5;
+
+export function silenceArgs(input: string): string[] {
+	return [
+		'-hide_banner',
+		'-i',
+		input,
+		'-vn',
+		'-af',
+		`silencedetect=noise=${SILENCE_DB}dB:d=${SILENCE_SECONDS}`,
+		'-f',
+		'null',
+		'-'
+	];
+}
+
+/** silencedetect のログ（"silence_start: 1.5" / "silence_end: 3.2 | ..."）から無音の区間を読む */
+export function parseSilences(log: string[], duration: number): { start: number; end: number }[] {
+	const silences: { start: number; end: number }[] = [];
+	let start: number | null = null;
+	for (const line of log) {
+		const s = line.match(/silence_start: (-?\d+(?:\.\d+)?)/);
+		if (s) start = Math.max(0, Number(s[1]));
+		const e = line.match(/silence_end: (\d+(?:\.\d+)?)/);
+		if (e && start !== null) {
+			silences.push({ start, end: Math.min(duration, Number(e[1])) });
+			start = null;
+		}
+	}
+	// 最後まで無音のまま終わった
+	if (start !== null) silences.push({ start, end: duration });
+	return silences;
+}
+
+/**
+ * 無音の区間を除いた、音のある区間。前後に少し余白（pad 秒）を残し、短すぎる区間は捨てる
+ */
+export function soundRanges(
+	silences: { start: number; end: number }[],
+	duration: number,
+	pad = 0.15,
+	minLength = 0.3
+): { start: number; end: number }[] {
+	const ranges: { start: number; end: number }[] = [];
+	let cursor = 0;
+	for (const silence of [...silences, { start: duration, end: duration }]) {
+		const start = Math.max(0, cursor - pad);
+		const end = Math.min(duration, silence.start + pad);
+		if (end - start >= minLength) ranges.push({ start, end });
+		cursor = silence.end;
+	}
+	// 余白で重なった区間はまとめる
+	return ranges.reduce<{ start: number; end: number }[]>((merged, range) => {
+		const last = merged.at(-1);
+		if (last && range.start <= last.end) last.end = Math.max(last.end, range.end);
+		else merged.push({ ...range });
+		return merged;
+	}, []);
 }
 
 export function outputName(name: string, format: AudioFormat | VideoFormat): string {

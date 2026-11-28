@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { formatTime } from './media-edit';
-	import { clipLength, clipOffsets, dropIndex, totalLength, type Clip } from './sequence';
+	import { fitFades, formatTime } from './media-edit';
+	import { clipLength, clipOffsets, dropIndex, snap, totalLength, type Clip } from './sequence';
 	import { displayLevels, MATERIAL_DRAG_TYPE, materialColor, type Material } from './types';
 	import Waveform from './Waveform.svelte';
 
@@ -10,6 +10,7 @@
 		materials,
 		playhead = $bindable(),
 		selected = $bindable(),
+		following = false,
 		disabled = false,
 		onMove,
 		onTrim,
@@ -20,17 +21,24 @@
 		materials: Map<number, Material>;
 		/** シーケンス上の再生位置（秒） */
 		playhead: number;
-		/** 選択中の区間の id */
-		selected: number | null;
+		/** 選択中の区間の id（Shift+クリックで複数選べる） */
+		selected: number[];
+		/** 再生中は再生位置が見えるようにスクロールを追いかける */
+		following?: boolean;
 		disabled?: boolean;
 		onMove: (from: number, to: number) => void;
-		/** 区間の端を素材の時刻 value に動かす */
-		onTrim: (index: number, edge: 'start' | 'end', value: number) => void;
+		/** 区間の端を素材の時刻 value に動かす。同じドラッグの間は key が同じ（元に戻すで1回にまとめる） */
+		onTrim: (index: number, edge: 'start' | 'end', value: number, key: string) => void;
 		onRemove: (index: number) => void;
 		onDropMaterial: (materialId: number, index: number) => void;
 	} = $props();
 
+	/** 吸着させる距離（px） */
+	const SNAP_PX = 8;
+
 	let viewport = $state(0);
+	let scroller = $state<HTMLDivElement | undefined>();
+	let trimCount = 0;
 	let zoom = $state(1);
 	let track = $state<HTMLDivElement | undefined>();
 	/** ドラッグ中の操作。並べ替えは指定の位置に挿入線を出す */
@@ -45,6 +53,9 @@
 				origin: number;
 				/** トリムで全体の長さが変わると倍率も変わるため、開始時の値で計算する */
 				scale: number;
+				key: string;
+				/** 終わりのトリムで吸着させる位置（自分より前の境界と再生位置。ドラッグの間は動かさない） */
+				targets: number[];
 		  }
 		| null
 	>(null);
@@ -67,9 +78,20 @@
 		return e.clientX - (track?.getBoundingClientRect().left ?? 0);
 	}
 
+	/** 区間の境界の近くでは、境界に吸着させる */
 	function seekTo(e: PointerEvent) {
-		playhead = Math.max(0, Math.min(total, xOf(e) / pxPerSec));
+		const t = Math.max(0, Math.min(total, xOf(e) / pxPerSec));
+		playhead = snap(t, [...offsets, total], SNAP_PX / pxPerSec);
 	}
+
+	// 再生中は再生位置が画面の外へ出ないよう、スクロールを追いかける
+	$effect(() => {
+		const x = playhead * pxPerSec;
+		const el = scroller;
+		if (!following || !el) return;
+		if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 24)
+			el.scrollLeft = Math.max(0, x - 40);
+	});
 
 	function onTrackDown(e: PointerEvent) {
 		if (disabled || e.button !== 0) return;
@@ -81,8 +103,14 @@
 	function onClipDown(e: PointerEvent, index: number) {
 		if (disabled || e.button !== 0) return;
 		e.stopPropagation();
+		const id = clips[index].id;
+		// Shift+クリックで選択に足したり外したりする（ドラッグはしない）
+		if (e.shiftKey) {
+			selected = selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id];
+			return;
+		}
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-		selected = clips[index].id;
+		if (!selected.includes(id)) selected = [id];
 		drag = { type: 'move', index, startX: e.clientX, moved: false, dx: 0 };
 	}
 
@@ -90,15 +118,17 @@
 		if (disabled || e.button !== 0) return;
 		e.stopPropagation();
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-		selected = clips[index].id;
 		const clip = clips[index];
+		selected = [clip.id];
 		drag = {
 			type: 'trim',
 			index,
 			edge,
 			startX: e.clientX,
 			origin: clip[edge],
-			scale: pxPerSec
+			scale: pxPerSec,
+			key: `trim-${++trimCount}`,
+			targets: [playhead, ...offsets.slice(0, index + 1)]
 		};
 	}
 
@@ -106,7 +136,18 @@
 		if (!drag) return;
 		if (drag.type === 'seek') seekTo(e);
 		else if (drag.type === 'trim') {
-			onTrim(drag.index, drag.edge, drag.origin + (e.clientX - drag.startX) / drag.scale);
+			let value = drag.origin + (e.clientX - drag.startX) / drag.scale;
+			const index = drag.index;
+			const clip = clips[index];
+			if (drag.edge === 'end' && clip) {
+				// 終わりは、再生位置と自分より前の境界に吸着させる（後ろの境界は自分の終わりと一緒に動くため除く）
+				const offset = offsets[index];
+				value =
+					snap(offset + value - clip.start, drag.targets, SNAP_PX / drag.scale) -
+					offset +
+					clip.start;
+			}
+			onTrim(drag.index, drag.edge, value, drag.key);
 		} else {
 			drag.dx = e.clientX - drag.startX;
 			if (Math.abs(drag.dx) > 4) drag.moved = true;
@@ -172,6 +213,7 @@
 		</label>
 	</div>
 	<div
+		bind:this={scroller}
 		class="overflow-x-auto rounded-lg border border-gray-200 bg-gray-50 p-2"
 		bind:clientWidth={viewport}
 	>
@@ -206,12 +248,13 @@
 			<div class="relative mt-1 h-20">
 				{#if !clips.length}
 					<p class="absolute inset-0 flex items-center justify-center text-sm text-gray-500">
-						素材をここへドラッグするか「シーケンスに追加」を押してください
+						素材をここへドラッグするか、素材の「追加」を押してください
 					</p>
 				{/if}
 				{#each clips as clip, i (clip.id)}
 					{@const material = materials.get(clip.materialId)}
 					{@const moving = drag?.type === 'move' && drag.index === i && drag.moved}
+					{@const [fadeIn, fadeOut] = fitFades(clip.fadeIn, clip.fadeOut, clipLength(clip))}
 					<div
 						role="button"
 						tabindex="0"
@@ -219,9 +262,10 @@
 						aria-label="区間 {i + 1}: {material?.file.name ?? ''} {formatTime(
 							clip.start
 						)}〜{formatTime(clip.end)}"
-						aria-pressed={selected === clip.id}
-						class="absolute top-0 h-full overflow-hidden rounded border-2 bg-white {selected ===
-						clip.id
+						aria-pressed={selected.includes(clip.id)}
+						class="absolute top-0 h-full overflow-hidden rounded border-2 bg-white {selected.includes(
+							clip.id
+						)
 							? 'border-blue-600'
 							: 'border-gray-300'} {moving ? 'z-10 opacity-70 shadow-lg' : ''}"
 						style="left: {offsets[i] * pxPerSec}px; width: {clipLength(clip) *
@@ -245,6 +289,19 @@
 						>
 							{material?.file.name}
 						</p>
+						<!-- フェードの長さを、端から薄くなる三角で示す -->
+						{#if fadeIn > 0}
+							<div
+								class="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-gray-800/40 to-transparent"
+								style="width: {fadeIn * pxPerSec}px"
+							></div>
+						{/if}
+						{#if fadeOut > 0}
+							<div
+								class="pointer-events-none absolute inset-y-0 right-0 bg-gradient-to-l from-gray-800/40 to-transparent"
+								style="width: {fadeOut * pxPerSec}px"
+							></div>
+						{/if}
 						<!-- 端をドラッグして開始・終了を変える -->
 						<span
 							class="absolute inset-y-0 left-0 w-2 cursor-ew-resize bg-gray-400/30 hover:bg-blue-500/50"
@@ -272,7 +329,7 @@
 		</div>
 	</div>
 	<p class="mt-1 text-xs text-gray-500">
-		区間をドラッグで並べ替え、両端をドラッグで長さを調整。クリックで再生位置を移動。選択中の区間は
-		Delete で削除、Alt+←/→ で移動
+		ドラッグで並べ替え・両端で長さを調整（境界と再生位置に吸着）、Shift+クリックで複数選択。Space
+		再生、←/→ 位置移動、S 分割、Delete 削除、Ctrl+D 複製、Ctrl+Z 元に戻す、Alt+←/→ 区間の移動
 	</p>
 </div>

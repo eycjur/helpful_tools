@@ -34,6 +34,13 @@ vi.mock('@ffmpeg/ffmpeg', () => ({
 				this.log?.({ message: '  Stream #0:0: Audio: pcm_s16le, 48000 Hz, mono' });
 				return 1;
 			}
+			if (args.some((a) => a.startsWith('silencedetect'))) {
+				// 2〜4 秒と 7 秒以降が無音
+				this.log?.({ message: '[silencedetect @ 0x1] silence_start: 2' });
+				this.log?.({ message: '[silencedetect @ 0x1] silence_end: 4 | silence_duration: 2' });
+				this.log?.({ message: '[silencedetect @ 0x1] silence_start: 7' });
+				return 0;
+			}
 			if (args.includes('s16le') || args.includes('-af')) return 0;
 			return exportExec(args, this.log);
 		};
@@ -112,7 +119,7 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 		altKey: true
 	});
 	expect(screen.getByRole('button', { name: /区間 1: b\.wav/ })).toBeTruthy();
-	await fireEvent.click(within(firstCard).getByRole('button', { name: 'シーケンスに追加' }));
+	await fireEvent.click(within(firstCard).getByRole('button', { name: '追加' }));
 	await fireEvent.keyDown(screen.getByRole('button', { name: /区間 3: a\.wav/ }), {
 		key: 'Delete'
 	});
@@ -152,4 +159,60 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 	await waitFor(() =>
 		expect(screen.getByRole<HTMLButtonElement>('button', { name: '書き出す' }).disabled).toBe(false)
 	);
+});
+
+it('無音カットで区間を追加し、元に戻す・やり直し・キーボードで編集できる', async () => {
+	vi.stubGlobal(
+		'URL',
+		class extends URL {
+			static createObjectURL = vi.fn(() => 'blob:media');
+			static revokeObjectURL = vi.fn();
+		}
+	);
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		}
+	);
+	const { container } = render(Page);
+	await fireEvent.change(container.querySelector('input[type="file"]')!, {
+		target: { files: [audioFile('talk.wav')] }
+	});
+	await screen.findByRole('button', { name: /区間 1: talk\.wav/ });
+
+	// 無音（2〜4 秒、7 秒以降）を除いた 2 区間を末尾に足す
+	await fireEvent.click(screen.getByRole('button', { name: '無音カット' }));
+	await screen.findByText('talk.wav を無音で分けて、2個の区間を追加しました');
+	expect(screen.getByRole('button', { name: /区間 2: talk\.wav 0:00\.0〜0:02\.2/ })).toBeTruthy();
+	expect(screen.getByRole('button', { name: /区間 3: talk\.wav 0:03\.9〜0:07\.2/ })).toBeTruthy();
+
+	// 元に戻す・やり直し
+	await fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+	expect(screen.queryByRole('button', { name: /区間 2/ })).toBeNull();
+	await fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true });
+	expect(screen.getByRole('button', { name: /区間 3/ })).toBeTruthy();
+
+	// 区間を選び、Ctrl+D で複製、フェードを設定、Delete で選択中を消す
+	// 区間を選ぶ前から操作欄は同じ場所にあり、選ぶまでは使えない
+	expect(screen.getByText('区間を選ぶと編集できます')).toBeTruthy();
+	expect((screen.getByLabelText('フェードイン') as HTMLSelectElement).disabled).toBe(true);
+	// jsdom にはポインタのキャプチャがない
+	HTMLElement.prototype.setPointerCapture = vi.fn();
+	const first = screen.getByRole('button', { name: /区間 1:/ });
+	await fireEvent.pointerDown(first, { button: 0 });
+	await fireEvent.pointerUp(first);
+	await fireEvent.keyDown(window, { key: 'd', ctrlKey: true });
+	expect(screen.getAllByRole('button', { name: /^区間 \d/ })).toHaveLength(4);
+	await fireEvent.change(screen.getByLabelText('フェードイン'), { target: { value: '1' } });
+	expect((screen.getByLabelText('フェードイン') as HTMLSelectElement).value).toBe('1');
+	await fireEvent.keyDown(screen.getByRole('button', { name: /区間 1:/ }), { key: 'Delete' });
+	expect(screen.getAllByRole('button', { name: /^区間 \d/ })).toHaveLength(3);
+
+	// ←/→ で再生位置を動かす（Shift で 1 秒）
+	await fireEvent.keyDown(window, { key: 'ArrowRight', shiftKey: true });
+	await fireEvent.keyDown(window, { key: 'ArrowRight' });
+	expect(screen.getByText(/再生位置 0:01\.1/)).toBeTruthy();
 });

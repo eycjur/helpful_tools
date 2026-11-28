@@ -3,7 +3,15 @@
  * 分割・移動・トリム・削除は配列を作り直す純粋関数で行う（元のファイルには触らない）
  */
 
-export type Clip = { id: number; materialId: number; start: number; end: number };
+export type Clip = {
+	id: number;
+	materialId: number;
+	start: number;
+	end: number;
+	/** フェードイン・フェードアウトの長さ（秒） */
+	fadeIn: number;
+	fadeOut: number;
+};
 
 /** これより短い区間は作らない（秒） */
 export const MIN_CLIP_LENGTH = 0.1;
@@ -47,10 +55,11 @@ export function splitAt(clips: Clip[], t: number, newId: number): Clip[] {
 	const clip = clips[found.index];
 	const at = found.sourceTime;
 	if (at - clip.start < MIN_CLIP_LENGTH || clip.end - at < MIN_CLIP_LENGTH) return clips;
+	// フェードインは前半、フェードアウトは後半に残す
 	return [
 		...clips.slice(0, found.index),
-		{ ...clip, end: at },
-		{ ...clip, id: newId, start: at },
+		{ ...clip, end: at, fadeOut: 0 },
+		{ ...clip, id: newId, start: at, fadeIn: 0 },
 		...clips.slice(found.index + 1)
 	];
 }
@@ -82,11 +91,55 @@ export function trimClip(
 					...clip,
 					end: Math.min(materialDuration, Math.max(value, clip.start + MIN_CLIP_LENGTH))
 				};
+	// 範囲の端で動かなかったときは、同じ配列を返して履歴を増やさない
+	if (next.start === clip.start && next.end === clip.end) return clips;
 	return clips.map((c, i) => (i === index ? next : c));
 }
 
 export function removeClip(clips: Clip[], index: number): Clip[] {
 	return clips.filter((_, i) => i !== index);
+}
+
+export function removeClips(clips: Clip[], ids: number[]): Clip[] {
+	return clips.filter((c) => !ids.includes(c.id));
+}
+
+/** 選んだ区間それぞれのすぐ後ろに複製を入れる。newId は複製ごとに新しい id を返す */
+export function duplicateClips(clips: Clip[], ids: number[], newId: () => number): Clip[] {
+	return clips.flatMap((c) => (ids.includes(c.id) ? [c, { ...c, id: newId() }] : [c]));
+}
+
+export function setFade(clips: Clip[], id: number, edge: 'fadeIn' | 'fadeOut', value: number) {
+	return clips.map((c) => (c.id === id ? { ...c, [edge]: value } : c));
+}
+
+/** 素材の複数の範囲（無音を除いた区間など）を、index の位置にまとめて入れる */
+export function insertRanges(
+	clips: Clip[],
+	index: number,
+	materialId: number,
+	ranges: { start: number; end: number }[],
+	newId: () => number
+): Clip[] {
+	const at = Math.max(0, Math.min(clips.length, index));
+	const added = ranges
+		.filter((r) => r.end - r.start >= MIN_CLIP_LENGTH)
+		.map((r) => ({ id: newId(), materialId, start: r.start, end: r.end, fadeIn: 0, fadeOut: 0 }));
+	return [...clips.slice(0, at), ...added, ...clips.slice(at)];
+}
+
+/** t が候補のどれかに threshold 秒以内なら、その候補に吸着させる */
+export function snap(t: number, candidates: number[], threshold: number): number {
+	let best = t;
+	let distance = threshold;
+	for (const c of candidates) {
+		const d = Math.abs(c - t);
+		if (d <= distance) {
+			best = c;
+			distance = d;
+		}
+	}
+	return best;
 }
 
 /** 素材全体の区間を index の位置に入れる */
@@ -98,7 +151,11 @@ export function insertMaterial(
 	id: number
 ): Clip[] {
 	const at = Math.max(0, Math.min(clips.length, index));
-	return [...clips.slice(0, at), { id, materialId, start: 0, end: duration }, ...clips.slice(at)];
+	return [
+		...clips.slice(0, at),
+		{ id, materialId, start: 0, end: duration, fadeIn: 0, fadeOut: 0 },
+		...clips.slice(at)
+	];
 }
 
 /** 素材 x 座標の位置（px）に区間を落としたとき、どの区間の前に入るか（区間の中央で判定） */

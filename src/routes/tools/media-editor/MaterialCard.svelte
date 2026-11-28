@@ -7,16 +7,19 @@
 		GAINS,
 		NOISE_METHODS,
 		NOISE_STRENGTHS,
+		ROTATIONS,
+		type AudioSetting,
 		type NoiseMethod,
-		type NoiseSetting,
-		type NoiseStrength
+		type NoiseStrength,
+		type Rotation,
+		type VideoSetting
 	} from './media-edit';
 	import {
 		displayLevels,
 		MATERIAL_DRAG_TYPE,
 		materialColor,
-		processedAudioUrl,
 		needsProcessing,
+		processedAudioUrl,
 		type Material
 	} from './types';
 	import Waveform from './Waveform.svelte';
@@ -24,32 +27,56 @@
 	let {
 		material,
 		disabled = false,
-		onNoise,
-		onGain,
+		onAudio,
+		onVideo,
 		onPreview,
 		onAdd,
+		onAddSound,
 		onRemove
 	}: {
 		material: Material;
 		disabled?: boolean;
-		onNoise: (noise: NoiseSetting) => void;
-		onGain: (gain: number) => void;
+		onAudio: (change: Partial<AudioSetting>) => void;
+		onVideo: (change: Partial<VideoSetting>) => void;
+		/** 処理後の音を作り直す（失敗したとき） */
 		onPreview: () => void;
 		onAdd: () => void;
+		/** 無音を除いた区間をシーケンスに追加する */
+		onAddSound: () => void;
 		onRemove: () => void;
 	} = $props();
 
 	const duration = $derived(material.probe?.duration ?? null);
 	const ready = $derived(duration !== null && !material.error);
 	const hasAudio = $derived(material.probe?.hasAudio ?? false);
-	/** 素材の試聴に流す音。ノイズ軽減後の音があればそれ、なければ元の音 */
+	const hasVideo = $derived(material.probe?.videoCodec != null);
+	const processing = $derived(needsProcessing(material.audio));
+	/** 素材の試聴に流す音。処理後の音があればそれ、なければ元の音 */
 	const listenUrl = $derived(processedAudioUrl(material) ?? material.url);
+	const showsProcessed = $derived(
+		material.preview !== null &&
+			material.preview.levels !== null &&
+			displayLevels(material) === material.preview.levels
+	);
+	/** ⓘ に出す素材の情報 */
+	const info = $derived.by(() => {
+		const p = material.probe;
+		const lines = [`サイズ: ${formatSize(material.file.size)}`, `長さ: ${formatTime(duration)}`];
+		if (p?.videoCodec)
+			lines.push(
+				`映像: ${p.videoCodec}${p.width ? `・${p.width}×${p.height}` : ''}${p.fps ? `・${p.fps} fps` : ''}`
+			);
+		if (p?.hasAudio)
+			lines.push(`音声: ${p.audioChannels ? `${p.audioChannels} チャンネル` : 'あり'}`);
+		else if (p) lines.push('音声: なし');
+		return lines;
+	});
 
 	let audio = $state<HTMLAudioElement | undefined>();
 	let listening = $state(false);
 	let time = $state(0);
 
-	// 流す音が変わったら（軽減後の音ができた・設定を変えた）、同じ位置から流し直す
+	// 流す音が変わったら（処理後の音ができた・設定を変えた）、同じ位置から流し直す
 	$effect(() => {
 		const url = listenUrl;
 		const el = audio;
@@ -90,6 +117,10 @@
 		e.dataTransfer.setData(MATERIAL_DRAG_TYPE, String(material.id));
 		e.dataTransfer.effectAllowed = 'copy';
 	}
+
+	function value(e: Event): string {
+		return (e.currentTarget as HTMLSelectElement | HTMLInputElement).value;
+	}
 </script>
 
 <div class="rounded-lg border border-gray-200 bg-white p-3">
@@ -103,15 +134,38 @@
 		<Icon icon="mdi:drag-vertical" class="h-5 w-5 shrink-0 text-gray-400" />
 		<p class="min-w-0 flex-1 truncate text-sm" title={material.file.name}>
 			{material.file.name}
-			<span class="text-gray-500">（{formatSize(material.file.size)}・{formatTime(duration)}）</span
-			>
 		</p>
+		<!-- 素材の情報は ⓘ にホバー（またはフォーカス）したときだけ出す -->
+		<span class="group relative shrink-0">
+			<button
+				type="button"
+				aria-label="素材の情報"
+				class="block rounded-full text-gray-500 hover:text-gray-800"
+			>
+				<Icon icon="mdi:information-outline" class="h-4 w-4" />
+			</button>
+			<span
+				role="tooltip"
+				class="invisible absolute top-6 right-0 z-40 w-max max-w-64 rounded bg-gray-800 px-2 py-1 text-xs whitespace-pre-line text-white shadow group-focus-within:visible group-hover:visible"
+				>{info.join('\n')}</span
+			>
+		</span>
 		<button
 			onclick={onAdd}
 			disabled={disabled || !ready}
+			title="素材全体をシーケンスの末尾に追加します"
 			class="rounded border border-blue-300 px-2 py-0.5 text-xs text-blue-700 hover:bg-blue-50 disabled:opacity-40"
-			>シーケンスに追加</button
+			>追加</button
 		>
+		{#if hasAudio}
+			<button
+				onclick={onAddSound}
+				disabled={disabled || !ready || material.detecting}
+				title="無音（-40 dB 以下が 0.5 秒以上続く部分）を除いた区間に分けて、シーケンスの末尾に追加します"
+				class="rounded border border-blue-300 px-2 py-0.5 text-xs text-blue-700 hover:bg-blue-50 disabled:opacity-40"
+				>{material.detecting ? '検出中...' : '無音カット'}</button
+			>
+		{/if}
 		<button
 			onclick={onRemove}
 			{disabled}
@@ -177,21 +231,18 @@
 		</div>
 		{#if hasAudio && !material.levels}
 			<p class="mb-2 text-xs text-gray-500">音量のグラフを作成中...</p>
-		{:else if hasAudio && material.preview && displayLevels(material) === material.preview.levels}
+		{:else if showsProcessed}
 			<p class="mb-2 text-xs text-gray-500">処理後の音を再生・表示しています</p>
 		{/if}
 
-		{#if hasAudio}
-			<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+		<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+			{#if hasAudio}
 				<label class="flex items-center gap-1">
 					<span class="text-gray-700">ノイズ軽減</span>
 					<select
-						value={material.noise.method}
+						value={material.audio.noise.method}
 						onchange={(e) =>
-							onNoise({
-								...material.noise,
-								method: (e.currentTarget as HTMLSelectElement).value as NoiseMethod
-							})}
+							onAudio({ noise: { ...material.audio.noise, method: value(e) as NoiseMethod } })}
 						{disabled}
 						class="rounded border border-gray-300 px-1 py-0.5"
 					>
@@ -200,15 +251,14 @@
 						{/each}
 					</select>
 				</label>
-				{#if material.noise.method !== 'none'}
+				{#if material.audio.noise.method !== 'none'}
 					<label class="flex items-center gap-1">
 						<span class="text-gray-700">強さ</span>
 						<select
-							value={material.noise.strength}
+							value={material.audio.noise.strength}
 							onchange={(e) =>
-								onNoise({
-									...material.noise,
-									strength: (e.currentTarget as HTMLSelectElement).value as NoiseStrength
+								onAudio({
+									noise: { ...material.audio.noise, strength: value(e) as NoiseStrength }
 								})}
 							{disabled}
 							class="rounded border border-gray-300 px-1 py-0.5"
@@ -222,8 +272,8 @@
 				<label class="flex items-center gap-1">
 					<span class="text-gray-700">音量</span>
 					<select
-						value={String(material.gain)}
-						onchange={(e) => onGain(Number((e.currentTarget as HTMLSelectElement).value))}
+						value={String(material.audio.gain)}
+						onchange={(e) => onAudio({ gain: Number(value(e)) })}
 						{disabled}
 						class="rounded border border-gray-300 px-1 py-0.5"
 					>
@@ -232,31 +282,76 @@
 						{/each}
 					</select>
 				</label>
-				<!-- 処理後の音は設定を変えると自動で作る。失敗したときだけ作り直せる -->
-				{#if needsProcessing(material)}
-					{#if material.previewing}
-						<span class="text-xs text-gray-500">処理後の音を作成中...</span>
-					{:else if material.previewError}
-						<button
-							onclick={onPreview}
-							{disabled}
-							class="rounded border border-gray-300 px-2 py-0.5 text-xs hover:bg-gray-50 disabled:opacity-40"
-							>作り直す</button
-						>
-					{/if}
+				<label
+					class="flex items-center gap-1"
+					title="80 Hz未満の空調・机の振動などの低い音を切ります"
+				>
+					<input
+						type="checkbox"
+						checked={material.audio.highpass}
+						onchange={(e) => onAudio({ highpass: (e.currentTarget as HTMLInputElement).checked })}
+						{disabled}
+					/>
+					<span class="text-gray-700">低音カット</span>
+				</label>
+				<label class="flex items-center gap-1" title="音量を一定の大きさ（-16 LUFS）に揃えます">
+					<input
+						type="checkbox"
+						checked={material.audio.normalize}
+						onchange={(e) => onAudio({ normalize: (e.currentTarget as HTMLInputElement).checked })}
+						{disabled}
+					/>
+					<span class="text-gray-700">音量を揃える</span>
+				</label>
+			{/if}
+			{#if hasVideo}
+				<label class="flex items-center gap-1">
+					<span class="text-gray-700">回転</span>
+					<select
+						value={String(material.video.rotate)}
+						onchange={(e) => onVideo({ rotate: Number(value(e)) as Rotation })}
+						{disabled}
+						class="rounded border border-gray-300 px-1 py-0.5"
+					>
+						{#each ROTATIONS as rotate (rotate)}
+							<option value={String(rotate)}>{rotate === 0 ? 'なし' : `右に${rotate}°`}</option>
+						{/each}
+					</select>
+				</label>
+				<label class="flex items-center gap-1">
+					<input
+						type="checkbox"
+						checked={material.video.flip}
+						onchange={(e) => onVideo({ flip: (e.currentTarget as HTMLInputElement).checked })}
+						{disabled}
+					/>
+					<span class="text-gray-700">左右反転</span>
+				</label>
+			{/if}
+			<!-- 処理後の音は設定を変えると自動で作る。失敗したときだけ作り直せる -->
+			{#if processing}
+				{#if material.previewing}
+					<span class="text-xs text-gray-500">処理後の音を作成中...</span>
+				{:else if material.previewError}
+					<button
+						onclick={onPreview}
+						{disabled}
+						class="rounded border border-gray-300 px-2 py-0.5 text-xs hover:bg-gray-50 disabled:opacity-40"
+						>作り直す</button
+					>
 				{/if}
-			</div>
-			{#if material.noise.method !== 'none'}
-				<p class="mt-1 text-xs text-gray-600">{NOISE_METHODS[material.noise.method].note}</p>
 			{/if}
-			{#if material.gain > 1}
-				<p class="mt-1 text-xs text-amber-700">
-					音量を上げると、大きな音の部分が割れる（歪む）ことがあります
-				</p>
-			{/if}
-			{#if material.previewError}
-				<p class="mt-1 text-xs text-red-600">{material.previewError}</p>
-			{/if}
+		</div>
+		{#if material.audio.noise.method !== 'none'}
+			<p class="mt-1 text-xs text-gray-600">{NOISE_METHODS[material.audio.noise.method].note}</p>
+		{/if}
+		{#if material.audio.gain > 1}
+			<p class="mt-1 text-xs text-amber-700">
+				音量を上げると、大きな音の部分が割れる（歪む）ことがあります
+			</p>
+		{/if}
+		{#if material.previewError}
+			<p class="mt-1 text-xs text-red-600">{material.previewError}</p>
 		{/if}
 	{/if}
 </div>

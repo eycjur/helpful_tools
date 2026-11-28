@@ -1,6 +1,6 @@
-import type { NoiseSetting, ProbeInfo } from './media-edit';
+import type { AudioSetting, ProbeInfo, VideoSetting } from './media-edit';
 
-/** 読み込んだ素材。ノイズ軽減の設定は素材ごとに持ち、書き出し時にその素材の区間すべてにかける */
+/** 読み込んだ素材。音の処理・映像の向きは素材ごとに持ち、書き出し時にその素材の区間すべてにかける */
 export type Material = {
 	id: number;
 	file: File;
@@ -11,30 +11,32 @@ export type Material = {
 	error: string;
 	/** 音量のグラフ。作成中・音声なしは null */
 	levels: Float32Array | null;
-	noise: NoiseSetting;
-	/** 音量の倍率（GAINS のいずれか） */
-	gain: number;
-	/** ノイズ軽減・音量の変更をした音声（試聴とシーケンスのプレビューに使う）。設定を変えたら作り直す */
-	preview: {
-		url: string;
-		noise: NoiseSetting;
-		gain: number;
-		levels: Float32Array | null;
-	} | null;
+	audio: AudioSetting;
+	video: VideoSetting;
+	/** 音の処理をした音声（試聴とシーケンスのプレビューに使う）。設定を変えたら作り直す */
+	preview: { url: string; audio: AudioSetting; levels: Float32Array | null } | null;
 	previewing: boolean;
 	previewError: string;
+	/** 無音を除いた区間を探している間 true */
+	detecting: boolean;
 };
 
 /** ドラッグで運ぶデータの種類（素材をシーケンスへ落とす） */
 export const MATERIAL_DRAG_TYPE = 'application/x-media-editor-material';
 
-export function sameNoise(a: NoiseSetting, b: NoiseSetting): boolean {
-	return a.method === b.method && a.strength === b.strength;
+export function sameAudio(a: AudioSetting, b: AudioSetting): boolean {
+	return (
+		a.noise.method === b.noise.method &&
+		a.noise.strength === b.noise.strength &&
+		a.gain === b.gain &&
+		a.highpass === b.highpass &&
+		a.normalize === b.normalize
+	);
 }
 
-/** ノイズ軽減か音量の変更をする（処理後の音を作る必要がある）か */
-export function needsProcessing(setting: { noise: NoiseSetting; gain: number }): boolean {
-	return setting.noise.method !== 'none' || setting.gain !== 1;
+/** 音の処理をする（処理後の音を作る必要がある）か */
+export function needsProcessing(audio: AudioSetting): boolean {
+	return audio.noise.method !== 'none' || audio.gain !== 1 || audio.highpass || audio.normalize;
 }
 
 /** 処理後の音が、いまの設定で作ったものか */
@@ -43,10 +45,7 @@ function isCurrent(
 ): material is Material & { preview: NonNullable<Material['preview']> } {
 	const { preview } = material;
 	return (
-		needsProcessing(material) &&
-		preview !== null &&
-		sameNoise(preview.noise, material.noise) &&
-		preview.gain === material.gain
+		needsProcessing(material.audio) && preview !== null && sameAudio(preview.audio, material.audio)
 	);
 }
 
@@ -58,6 +57,24 @@ export function processedAudioUrl(material: Material): string | null {
 /** 音量のグラフに使う値。いまの設定で処理した音があればその音量、なければ元の音量 */
 export function displayLevels(material: Material): Float32Array | null {
 	return isCurrent(material) && material.preview.levels ? material.preview.levels : material.levels;
+}
+
+/**
+ * プレビューで映像の向きを直す CSS の transform。直さないなら空。
+ * CSS は右の変換から順にかかるため、書き出し（回転してから反転）と同じ順になるよう反転を左に書く。
+ * 90°・270° は縦横が入れ替わって枠からはみ出すため、枠に収まるよう縮める（width・height は回転前の大きさ）
+ */
+export function orientStyle(
+	{ rotate, flip }: VideoSetting,
+	width: number | null,
+	height: number | null
+): string {
+	const parts: string[] = [];
+	if (flip) parts.push('scaleX(-1)');
+	if (rotate) parts.push(`rotate(${rotate}deg)`);
+	if ((rotate === 90 || rotate === 270) && width && height)
+		parts.push(`scale(${(Math.min(width, height) / Math.max(width, height)).toFixed(4)})`);
+	return parts.join(' ');
 }
 
 const MATERIAL_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4'];

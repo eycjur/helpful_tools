@@ -5,18 +5,27 @@ import {
 	insertMaterial,
 	locate,
 	moveClip,
+	duplicateClips,
+	insertRanges,
 	removeClip,
+	removeClips,
+	setFade,
+	snap,
 	splitAt,
 	totalLength,
 	trimClip,
 	type Clip
 } from './sequence';
 
-const clips: Clip[] = [
-	{ id: 1, materialId: 10, start: 0, end: 4 },
-	{ id: 2, materialId: 20, start: 2, end: 5 },
-	{ id: 3, materialId: 10, start: 6, end: 8 }
-];
+const clip = (id: number, materialId: number, start: number, end: number): Clip => ({
+	id,
+	materialId,
+	start,
+	end,
+	fadeIn: 0,
+	fadeOut: 0
+});
+const clips: Clip[] = [clip(1, 10, 0, 4), clip(2, 20, 2, 5), clip(3, 10, 6, 8)];
 
 describe('シーケンスの位置', () => {
 	it('各区間の開始時刻と、時刻に対応する素材の位置を求める', () => {
@@ -36,8 +45,8 @@ describe('分割・移動・トリム・削除・追加', () => {
 	it('再生位置で区間を2つに分け、端に近すぎる位置では分けない', () => {
 		expect(splitAt(clips, 5, 99)).toEqual([
 			clips[0],
-			{ id: 2, materialId: 20, start: 2, end: 3 },
-			{ id: 99, materialId: 20, start: 3, end: 5 },
+			clip(2, 20, 2, 3),
+			clip(99, 20, 3, 5),
 			clips[2]
 		]);
 		expect(splitAt(clips, 4.05, 99)).toBe(clips);
@@ -58,16 +67,13 @@ describe('分割・移動・トリム・削除・追加', () => {
 		expect(trimClip(clips, 1, 'end', 30, 10)[1]).toMatchObject({ end: 10 });
 		expect(trimClip(clips, 1, 'end', 1, 10)[1].end).toBeCloseTo(2.1);
 		expect(trimClip(clips, 1, 'end', Number.NaN, 10)).toBe(clips);
+		// 範囲の端で動かなかったときは同じ配列を返す（元に戻すの履歴を増やさない）
+		expect(trimClip(clips, 0, 'start', -1, 10)).toBe(clips);
 	});
 
 	it('削除と、素材全体を指定の位置へ追加する', () => {
 		expect(removeClip(clips, 1).map((c) => c.id)).toEqual([1, 3]);
-		expect(insertMaterial(clips, 1, 30, 12, 50)[1]).toEqual({
-			id: 50,
-			materialId: 30,
-			start: 0,
-			end: 12
-		});
+		expect(insertMaterial(clips, 1, 30, 12, 50)[1]).toEqual(clip(50, 30, 0, 12));
 		expect(insertMaterial([], 5, 30, 12, 50)).toHaveLength(1);
 	});
 
@@ -78,5 +84,44 @@ describe('分割・移動・トリム・削除・追加', () => {
 		expect(dropIndex(clips, 50, 10)).toBe(1);
 		expect(dropIndex(clips, 60, 10)).toBe(2);
 		expect(dropIndex(clips, 200, 10)).toBe(3);
+	});
+});
+
+describe('フェード・複製・複数の区間・吸着', () => {
+	it('分割すると、フェードインは前半、フェードアウトは後半に残す', () => {
+		const faded = [{ ...clip(1, 10, 0, 4), fadeIn: 1, fadeOut: 2 }];
+		const [left, right] = splitAt(faded, 2, 9);
+		expect([left.fadeIn, left.fadeOut, right.fadeIn, right.fadeOut]).toEqual([1, 0, 0, 2]);
+		expect(setFade(faded, 1, 'fadeOut', 0.5)[0].fadeOut).toBe(0.5);
+	});
+
+	it('選んだ区間を複製して後ろに入れ、まとめて削除する', () => {
+		let id = 100;
+		const doubled = duplicateClips(clips, [1, 3], () => id++);
+		expect(doubled.map((c) => c.id)).toEqual([1, 100, 2, 3, 101]);
+		expect(doubled[1]).toMatchObject({ materialId: 10, start: 0, end: 4 });
+		expect(removeClips(doubled, [1, 101]).map((c) => c.id)).toEqual([100, 2, 3]);
+	});
+
+	it('素材の複数の範囲をまとめて入れ、短すぎる範囲は捨てる', () => {
+		let id = 50;
+		const next = insertRanges(
+			clips,
+			1,
+			30,
+			[
+				{ start: 0, end: 2 },
+				{ start: 3, end: 3.05 },
+				{ start: 5, end: 9 }
+			],
+			() => id++
+		);
+		expect(next.map((c) => c.id)).toEqual([1, 50, 51, 2, 3]);
+		expect(next[2]).toMatchObject({ materialId: 30, start: 5, end: 9 });
+	});
+
+	it('候補に十分近ければ、いちばん近い候補に吸着させる', () => {
+		expect(snap(4.95, [0, 4, 5], 0.1)).toBe(5);
+		expect(snap(4.5, [0, 4, 5], 0.1)).toBe(4.5);
 	});
 });

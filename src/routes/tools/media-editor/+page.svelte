@@ -15,29 +15,40 @@
 		canCopyVideo,
 		defaultFormat,
 		outputName,
+		DEFAULT_AUDIO,
+		DEFAULT_VIDEO,
+		FADES,
 		parseProbe,
+		parseSilences,
 		RNNOISE_MODEL,
+		silenceArgs,
+		soundRanges,
 		usesRnnoise,
 		VIDEO_OUTPUT,
 		type AudioFormat,
+		type AudioSetting,
 		type MediaKind,
 		type NoiseSetting,
 		type Segment,
-		type VideoFormat
+		type VideoFormat,
+		type VideoSetting
 	} from './media-edit';
 	import {
+		duplicateClips,
 		insertMaterial,
+		insertRanges,
 		locate,
 		MIN_CLIP_LENGTH,
 		moveClip,
-		removeClip,
+		removeClips,
+		setFade,
 		splitAt,
 		totalLength,
 		trimClip,
 		type Clip
 	} from './sequence';
 	import { computeLevels, waveformArgs, waveformChannels } from './waveform';
-	import { needsProcessing, sameNoise, type Material } from './types';
+	import { needsProcessing, sameAudio, type Material } from './types';
 	import MaterialCard from './MaterialCard.svelte';
 	import SequencePlayer from './SequencePlayer.svelte';
 	import Timeline from './Timeline.svelte';
@@ -59,7 +70,14 @@
 	let materials = $state<Material[]>([]);
 	let clips = $state<Clip[]>([]);
 	let playhead = $state(0);
-	let selected = $state<number | null>(null);
+	/** 選択中の区間の id（複数選べる） */
+	let selected = $state<number[]>([]);
+	/** 元に戻す・やり直しの履歴（シーケンスの区間の並び） */
+	let undoStack = $state<Clip[][]>([]);
+	let redoStack = $state<Clip[][]>([]);
+	/** 同じ操作（1回のトリムのドラッグ）の間は履歴を1つにまとめる */
+	let lastEditKey: string | null = null;
+	const HISTORY_LIMIT = 100;
 	let nextId = 0;
 	let audioFormat = $state<AudioFormat>('mp3');
 	let videoFormat = $state<VideoFormat>('mp4');
@@ -75,7 +93,11 @@
 	let playing = $state(false);
 
 	const materialMap = $derived(new Map(materials.map((m) => [m.id, m])));
-	const selectedIndex = $derived(clips.findIndex((c) => c.id === selected));
+	const selectedClips = $derived(clips.filter((c) => selected.includes(c.id)));
+	/** 1つだけ選んでいるときの区間（フェードはこのときだけ設定できる） */
+	const single = $derived(selectedClips.length === 1 ? selectedClips[0] : null);
+	/** 無音を検出中の素材があるか（終わるとシーケンスが変わるため、その間は書き出さない） */
+	const detecting = $derived(materials.some((m) => m.detecting));
 	const total = $derived(totalLength(clips));
 	const canSplit = $derived.by(() => {
 		const found = locate(clips, playhead);
@@ -176,8 +198,9 @@
 				probe: null,
 				error: '',
 				levels: null,
-				noise: { method: 'none', strength: 'medium' },
-				gain: 1,
+				audio: { ...DEFAULT_AUDIO, noise: { ...DEFAULT_AUDIO.noise } },
+				video: { ...DEFAULT_VIDEO },
+				detecting: false,
 				preview: null,
 				previewing: false,
 				previewError: ''
@@ -210,7 +233,7 @@
 			else if (target === 'audio' && !probe.hasAudio) m.error = '音声が含まれていません';
 			m.probe = probe;
 			if (!m.error && probe.duration !== null)
-				clips = insertMaterial(clips, clips.length, id, probe.duration, nextId++);
+				editClips(insertMaterial(clips, clips.length, id, probe.duration, nextId++));
 		} catch (err) {
 			const m = live(id);
 			if (m && !lifecycle.signal.aborted)
@@ -243,8 +266,7 @@
 	async function makePreview(id: number) {
 		const m = live(id);
 		if (!m || m.previewing) return;
-		const noise = { ...m.noise };
-		const gain = m.gain;
+		const audio: AudioSetting = { ...m.audio, noise: { ...m.audio.noise } };
 		m.previewing = true;
 		m.previewError = '';
 		try {
@@ -254,8 +276,8 @@
 				const out = `preview${id}.mp3`;
 				const pcm = `preview${id}.pcm`;
 				try {
-					await prepareNoise(ctx, [noise]);
-					const args = buildPreviewArgs(await ctx.mount(id, current.file), noise, gain, out);
+					await prepareNoise(ctx, [audio.noise]);
+					const args = buildPreviewArgs(await ctx.mount(id, current.file), audio, out);
 					if ((await ctx.exec(args)) !== 0) throw new Error('試聴用の音声を作れませんでした');
 					const blob = new Blob([new Uint8Array(await ctx.readFile(out))], {
 						type: 'audio/mpeg'
@@ -277,8 +299,7 @@
 			if (current.preview) URL.revokeObjectURL(current.preview.url);
 			current.preview = {
 				url: URL.createObjectURL(made.blob),
-				noise,
-				gain,
+				audio,
 				levels: made.levels
 			};
 		} catch (err) {
@@ -291,10 +312,7 @@
 				current.previewing = false;
 				// 作っている間に設定が変わっていたら、いまの設定で作り直す
 				// （作った設定が失敗していても、いまの設定は別なので作る。同じ設定では繰り返さない）
-				if (
-					needsProcessing(current) &&
-					(!sameNoise(current.noise, noise) || current.gain !== gain)
-				) {
+				if (needsProcessing(current.audio) && !sameAudio(current.audio, audio)) {
 					current.previewError = '';
 					void makePreview(id);
 				}
@@ -302,14 +320,50 @@
 		}
 	}
 
-	function setAudio(id: number, change: { noise?: NoiseSetting; gain?: number }) {
+	function setAudio(id: number, change: Partial<AudioSetting>) {
 		const m = live(id);
 		if (!m) return;
-		if (change.noise) m.noise = change.noise;
-		if (change.gain !== undefined) m.gain = change.gain;
+		m.audio = { ...m.audio, ...change };
 		revokeResult();
 		// 試聴とプレビューに使う、処理後の音をバックグラウンドで作る
-		if (needsProcessing(m)) void makePreview(id);
+		if (needsProcessing(m.audio)) void makePreview(id);
+	}
+
+	function setVideo(id: number, change: Partial<VideoSetting>) {
+		const m = live(id);
+		if (!m) return;
+		m.video = { ...m.video, ...change };
+		revokeResult();
+	}
+
+	/** 無音を除いた区間に分けて、シーケンスの末尾に追加する */
+	async function addSound(id: number) {
+		const m = live(id);
+		const duration = m?.probe?.duration;
+		if (!m || m.error || !duration || m.detecting || isExporting) return;
+		m.detecting = true;
+		const log: string[] = [];
+		try {
+			const code = await background.run(async (ctx) => {
+				const current = live(id);
+				if (!current) return null;
+				return ctx.exec(silenceArgs(await ctx.mount(id, current.file)), (line) => log.push(line));
+			});
+			if (code === null || !live(id) || isExporting) return;
+			if (code !== 0) throw new Error('無音を検出できませんでした');
+			const ranges = soundRanges(parseSilences(log, duration), duration);
+			if (!ranges.length) {
+				message = `${m.file.name} には、無音でない部分が見つかりませんでした`;
+				return;
+			}
+			editClips(insertRanges(clips, clips.length, id, ranges, () => nextId++));
+			message = `${m.file.name} を無音で分けて、${ranges.length}個の区間を追加しました`;
+		} catch (err) {
+			if (!lifecycle.signal.aborted) message = err instanceof Error ? err.message : String(err);
+		} finally {
+			const current = live(id);
+			if (current) current.detecting = false;
+		}
 	}
 
 	function removeMaterial(id: number) {
@@ -319,7 +373,11 @@
 		void background.release(id).catch(() => {});
 		void exporter.release(id).catch(() => {});
 		materials = materials.filter((x) => x.id !== id);
-		clips = clips.filter((c) => c.materialId !== id);
+		// 削除した素材の区間は、元に戻しても戻さない。素材の削除自体は履歴に積まない
+		const next = clips.filter((c) => c.materialId !== id);
+		undoStack = withoutMaterial(undoStack, id, next);
+		redoStack = withoutMaterial(redoStack, id, next);
+		restore(next);
 		if (!materials.length) kind = null;
 		playhead = Math.min(playhead, totalLength(clips));
 		revokeResult();
@@ -329,30 +387,78 @@
 		const m = live(id);
 		const duration = m?.probe?.duration;
 		if (!m || m.error || !duration || isExporting) return;
-		clips = insertMaterial(clips, index, id, duration, nextId++);
+		editClips(insertMaterial(clips, index, id, duration, nextId++));
+	}
+
+	/** シーケンスを変え、元に戻せるよう履歴に積む。key が直前と同じなら1つの操作としてまとめる */
+	function editClips(next: Clip[], key: string | null = null) {
+		if (next === clips) return;
+		if (key === null || key !== lastEditKey) {
+			undoStack = [...undoStack.slice(-(HISTORY_LIMIT - 1)), clips];
+			redoStack = [];
+		}
+		lastEditKey = key;
+		clips = next;
+		selected = selected.filter((id) => next.some((c) => c.id === id));
+		playhead = Math.min(playhead, totalLength(next));
 		revokeResult();
 	}
 
-	function editClips(next: Clip[]) {
-		if (next === clips) return;
-		clips = next;
-		playhead = Math.min(playhead, totalLength(next));
+	/** 履歴から素材の区間を除き、続けて同じ並びになった段（と今の並びと同じ最後の段）を畳む */
+	function withoutMaterial(stack: Clip[][], id: number, current: Clip[]): Clip[][] {
+		const key = (list: Clip[]) => JSON.stringify(list);
+		const result: Clip[][] = [];
+		for (const list of stack.map((l) => l.filter((c) => c.materialId !== id)))
+			if (!result.length || key(result.at(-1)!) !== key(list)) result.push(list);
+		if (result.length && key(result.at(-1)!) === key(current)) result.pop();
+		return result;
+	}
+
+	function restore(list: Clip[]) {
+		clips = list;
+		lastEditKey = null;
+		selected = selected.filter((id) => list.some((c) => c.id === id));
+		playhead = Math.min(playhead, totalLength(list));
 		revokeResult();
+	}
+
+	function undo() {
+		const previous = undoStack.at(-1);
+		if (!previous || isExporting) return;
+		undoStack = undoStack.slice(0, -1);
+		redoStack = [...redoStack, clips];
+		restore(previous);
+	}
+
+	function redo() {
+		const next = redoStack.at(-1);
+		if (!next || isExporting) return;
+		redoStack = redoStack.slice(0, -1);
+		undoStack = [...undoStack, clips];
+		restore(next);
 	}
 
 	function split() {
 		editClips(splitAt(clips, playhead, nextId++));
 	}
 
-	function removeSelected(index = selectedIndex) {
-		if (index < 0) return;
-		editClips(removeClip(clips, index));
-		selected = null;
+	/** 選択中の区間を消す。index を渡したら、その区間（選択に含まれていれば選択中すべて）を消す */
+	function removeSelected(index?: number) {
+		const target = index === undefined ? undefined : clips[index]?.id;
+		const ids = target === undefined || selected.includes(target) ? selected : [target];
+		if (!ids.length) return;
+		editClips(removeClips(clips, ids));
+		selected = [];
 	}
 
-	function trim(index: number, edge: 'start' | 'end', value: number) {
+	function duplicateSelected() {
+		if (!selected.length) return;
+		editClips(duplicateClips(clips, selected, () => nextId++));
+	}
+
+	function trim(index: number, edge: 'start' | 'end', value: number, key: string) {
 		const duration = materialMap.get(clips[index]?.materialId)?.probe?.duration;
-		if (duration) editClips(trimClip(clips, index, edge, value, duration));
+		if (duration) editClips(trimClip(clips, index, edge, value, duration), key);
 	}
 
 	function clearAll() {
@@ -364,9 +470,11 @@
 		}
 		materials = [];
 		clips = [];
+		undoStack = [];
+		redoStack = [];
 		kind = null;
 		playhead = 0;
-		selected = null;
+		selected = [];
 		message = '';
 		errorMessage = '';
 		revokeResult();
@@ -389,8 +497,8 @@
 							clip: { ...clip },
 							file: m.file,
 							probe: m.probe,
-							noise: { ...m.noise },
-							gain: m.gain
+							audio: { ...m.audio, noise: { ...m.audio.noise } },
+							video: { ...m.video }
 						}
 					]
 				: [];
@@ -415,14 +523,16 @@
 						start: p.clip.start,
 						end: p.clip.end,
 						probe: p.probe,
-						noise: p.noise,
-						gain: p.gain
+						audio: p.audio,
+						video: p.video,
+						fadeIn: p.clip.fadeIn,
+						fadeOut: p.clip.fadeOut
 					});
 				const output = `output.${format}`;
 				const args = buildEditArgs(segments, plan, output);
 				await prepareNoise(
 					ctx,
-					parts.map((p) => p.noise)
+					parts.map((p) => p.audio.noise)
 				);
 				const length = totalLength(parts.map((p) => p.clip));
 				try {
@@ -500,10 +610,35 @@
 	function onKeydown(e: KeyboardEvent) {
 		// 入力欄での入力は妨げない
 		const target = e.target as HTMLElement;
-		if (['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName) || isExporting) return;
-		if (e.key === 's' && !e.ctrlKey && !e.metaKey && !e.altKey && canSplit) {
+		if (['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName) || isExporting || !kind) return;
+		const mod = e.ctrlKey || e.metaKey;
+		const key = e.key.toLowerCase();
+		if (mod && key === 'z') {
+			e.preventDefault();
+			if (e.shiftKey) redo();
+			else undo();
+		} else if (mod && key === 'y') {
+			e.preventDefault();
+			redo();
+		} else if (mod && key === 'd') {
+			e.preventDefault();
+			duplicateSelected();
+		} else if (mod || e.altKey) {
+			return;
+		} else if (key === 's' && canSplit) {
 			e.preventDefault();
 			split();
+		} else if (e.key === ' ' && target.tagName !== 'BUTTON' && clips.length) {
+			// ボタンにフォーカスがあるときは、ボタンを押す動作に任せる。長押しでは切り替え続けない
+			e.preventDefault();
+			if (!e.repeat) player?.toggle();
+		} else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.length) {
+			e.preventDefault();
+			removeSelected();
+		} else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+			e.preventDefault();
+			const step = (e.shiftKey ? 1 : 0.1) * (e.key === 'ArrowLeft' ? -1 : 1);
+			playhead = Math.max(0, Math.min(total, Math.round((playhead + step) * 10) / 10));
 		}
 	}
 </script>
@@ -578,8 +713,9 @@
 						<MaterialCard
 							{material}
 							disabled={isExporting}
-							onNoise={(noise) => setAudio(material.id, { noise })}
-							onGain={(gain) => setAudio(material.id, { gain })}
+							onAudio={(change) => setAudio(material.id, change)}
+							onVideo={(change) => setVideo(material.id, change)}
+							onAddSound={() => addSound(material.id)}
 							onPreview={() => makePreview(material.id)}
 							onAdd={() => addToSequence(material.id)}
 							onRemove={() => removeMaterial(material.id)}
@@ -612,18 +748,87 @@
 					<Icon icon={playing ? 'mdi:pause' : 'mdi:play'} class="h-4 w-4" />
 				</button>
 				<button
+					onclick={undo}
+					disabled={isExporting || !undoStack.length}
+					aria-label="元に戻す"
+					title="元に戻す（Ctrl+Z）"
+					class="rounded border border-gray-300 bg-white p-1 hover:bg-gray-50 disabled:opacity-40"
+				>
+					<Icon icon="mdi:undo" class="h-5 w-5" />
+				</button>
+				<button
+					onclick={redo}
+					disabled={isExporting || !redoStack.length}
+					aria-label="やり直し"
+					title="やり直し（Ctrl+Shift+Z）"
+					class="rounded border border-gray-300 bg-white p-1 hover:bg-gray-50 disabled:opacity-40"
+				>
+					<Icon icon="mdi:redo" class="h-5 w-5" />
+				</button>
+				<button
 					onclick={split}
 					disabled={isExporting || !canSplit}
 					class="rounded border border-gray-300 bg-white px-3 py-1 text-sm hover:bg-gray-50 disabled:opacity-40"
 				>
 					<Icon icon="mdi:content-cut" class="mr-1 inline h-4 w-4" />再生位置で分割（S）
 				</button>
+			</div>
+			<!-- 選択中の区間の操作。選んでいなくても同じ大きさで出し、配置が動かないようにする -->
+			<div
+				class="mb-2 flex flex-wrap items-center gap-3 rounded border px-3 py-1.5 text-sm {selectedClips.length
+					? 'border-blue-200 bg-blue-50'
+					: 'border-gray-200 bg-gray-50'}"
+			>
+				<span class="w-36 shrink-0 {selectedClips.length ? 'text-blue-900' : 'text-gray-500'}">
+					{selectedClips.length === 0
+						? '区間を選ぶと編集できます'
+						: single
+							? '選択した区間'
+							: `${selectedClips.length}個の区間を選択中`}
+				</span>
+				{#each [['fadeIn', 'フェードイン'], ['fadeOut', 'フェードアウト']] as const as [edge, label] (edge)}
+					<label
+						class="flex items-center gap-1 {single ? '' : 'text-gray-400'}"
+						title={single ? '' : '区間を1つだけ選ぶと設定できます'}
+					>
+						{label}
+						<select
+							value={String(single ? single[edge] : 0)}
+							onchange={(e) => {
+								if (single)
+									editClips(
+										setFade(
+											clips,
+											single.id,
+											edge,
+											Number((e.currentTarget as HTMLSelectElement).value)
+										)
+									);
+							}}
+							disabled={isExporting || !single}
+							class="rounded border border-gray-300 bg-white px-1 py-0.5 disabled:opacity-50"
+						>
+							{#each FADES as fade (fade)}
+								<option value={String(fade)}>{fade === 0 ? 'なし' : `${fade}秒`}</option>
+							{/each}
+						</select>
+					</label>
+				{/each}
+				<button
+					onclick={duplicateSelected}
+					disabled={isExporting || !selectedClips.length}
+					title="複製（Ctrl+D）"
+					class="rounded border border-gray-300 bg-white px-2 py-0.5 hover:bg-gray-50 disabled:opacity-40"
+				>
+					<Icon icon="mdi:content-copy" class="mr-1 inline h-4 w-4" />複製
+				</button>
 				<button
 					onclick={() => removeSelected()}
-					disabled={isExporting || selectedIndex < 0}
-					class="rounded border border-gray-300 bg-white px-3 py-1 text-sm text-red-700 hover:bg-red-50 disabled:opacity-40"
+					disabled={isExporting || !selectedClips.length}
+					title="削除（Delete）"
+					class="rounded border border-gray-300 bg-white px-2 py-0.5 text-red-700 hover:bg-red-50 disabled:opacity-40"
 				>
-					<Icon icon="mdi:delete" class="mr-1 inline h-4 w-4" />選択した区間を削除
+					<Icon icon="mdi:delete" class="mr-1 inline h-4 w-4" />削除
 				</button>
 			</div>
 			<Timeline
@@ -631,6 +836,7 @@
 				materials={materialMap}
 				bind:playhead
 				bind:selected
+				following={playing}
 				disabled={isExporting}
 				onMove={(from, to) => editClips(moveClip(clips, from, to))}
 				onTrim={trim}
@@ -682,7 +888,8 @@
 				{/if}
 				<button
 					onclick={exportSequence}
-					disabled={isExporting || !clips.length || total <= 0}
+					disabled={isExporting || detecting || !clips.length || total <= 0}
+					title={detecting ? '無音の検出が終わるまで待ってください' : ''}
 					class="rounded bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 disabled:opacity-50"
 				>
 					{#if isExporting}

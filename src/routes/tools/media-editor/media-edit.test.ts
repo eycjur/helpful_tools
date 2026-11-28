@@ -4,7 +4,13 @@ import {
 	audioFilter,
 	buildPreviewArgs,
 	canCopyVideo,
+	DEFAULT_AUDIO,
+	DEFAULT_VIDEO,
 	defaultFormat,
+	fitFades,
+	parseSilences,
+	soundRanges,
+	type AudioSetting,
 	noiseFilter,
 	usesRnnoise,
 	formatTime,
@@ -41,10 +47,23 @@ function segment(
 	start = 0,
 	end = probe.duration ?? 10,
 	noise = none,
-	gain = 1
+	gain = 1,
+	extra: Partial<Segment> = {}
 ): Segment {
-	return { input, start, end, probe, noise, gain };
+	return {
+		input,
+		start,
+		end,
+		probe,
+		audio: { ...DEFAULT_AUDIO, noise, gain },
+		video: DEFAULT_VIDEO,
+		fadeIn: 0,
+		fadeOut: 0,
+		...extra
+	};
 }
+
+const audio = (setting: Partial<AudioSetting>): AudioSetting => ({ ...DEFAULT_AUDIO, ...setting });
 
 function filterOf(args: string[]): string {
 	return args[args.indexOf('-filter_complex') + 1];
@@ -236,12 +255,25 @@ describe('noiseFilter', () => {
 
 describe('audioFilter', () => {
 	it('ノイズ軽減の後に音量を変え、選択肢にない倍率は拒否する', () => {
-		expect(audioFilter(none, 1)).toBe('anull');
-		expect(audioFilter(none, 2)).toBe('volume=2');
-		expect(audioFilter({ method: 'fft', strength: 'low' }, 0.5)).toBe(
+		expect(audioFilter(audio({}))).toBe('anull');
+		expect(audioFilter(audio({ gain: 2 }))).toBe('volume=2');
+		expect(audioFilter(audio({ noise: { method: 'fft', strength: 'low' }, gain: 0.5 }))).toBe(
 			'afftdn=nr=6:nf=-50:tn=1,volume=0.5'
 		);
-		expect(() => audioFilter(none, 10)).toThrow('無効な音量');
+		// 低音カット → ノイズ軽減 → 音量を揃える（48 kHz に戻す）→ 倍率 の順
+		expect(
+			audioFilter(
+				audio({
+					noise: { method: 'fft', strength: 'low' },
+					gain: 2,
+					highpass: true,
+					normalize: true
+				})
+			)
+		).toBe(
+			'highpass=f=80,afftdn=nr=6:nf=-50:tn=1,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000,volume=2'
+		);
+		expect(() => audioFilter(audio({ gain: 10 }))).toThrow('無効な音量');
 		const args = buildEditArgs(
 			[segment('a.wav', audioProbe, 0, 10, none, 3), segment('b.wav', audioProbe)],
 			{ kind: 'audio', format: 'mp3' },
@@ -253,10 +285,88 @@ describe('audioFilter', () => {
 	});
 });
 
+describe('フェードと映像の向き', () => {
+	it('区間ごとにフェードをかけ、長すぎるフェードは区間に収める', () => {
+		const args = buildEditArgs(
+			[
+				segment('a.wav', audioProbe, 0, 10, none, 1, { fadeIn: 1, fadeOut: 2 }),
+				segment('b.wav', audioProbe, 0, 1, none, 1, { fadeIn: 2, fadeOut: 2 })
+			],
+			{ kind: 'audio', format: 'mp3' },
+			'o.mp3'
+		);
+		expect(filterOf(args)).toBe(
+			'[0:a:0]afade=t=in:st=0:d=1.000,afade=t=out:st=8.000:d=2.000[a0];[1:a:0]afade=t=in:st=0:d=0.500,afade=t=out:st=0.500:d=0.500[a1];[a0][a1]concat=n=2:v=0:a=1[aout]'
+		);
+		expect(() =>
+			buildEditArgs(
+				[segment('a.wav', audioProbe, 0, 10, none, 1, { fadeIn: 3 })],
+				{ kind: 'audio', format: 'mp3' },
+				'o.mp3'
+			)
+		).toThrow('無効なフェード');
+	});
+
+	it('回転・反転・フェードがあれば映像はコピーせず、回転後の大きさに揃える', () => {
+		const rotated = segment('a.mp4', videoProbe, 0, 30, none, 1, {
+			video: { rotate: 90, flip: true },
+			fadeOut: 1
+		});
+		expect(canCopyVideo([rotated], 'mp4')).toBe(false);
+		expect(canCopyVideo([segment('a.mp4', videoProbe, 0, 30, none, 1, { fadeIn: 1 })], 'mp4')).toBe(
+			false
+		);
+		const filter = filterOf(buildEditArgs([rotated], { kind: 'video', format: 'mp4' }, 'o.mp4'));
+		expect(filter).toContain(
+			'[0:v:0]transpose=1,hflip,scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,fade=t=out:st=29.000:d=1.000[v0]'
+		);
+		expect(filter).toContain('[0:a:0]afade=t=out:st=29.000:d=1.000[a0]');
+	});
+});
+
+describe('fitFades', () => {
+	it('イン・アウトの合計が区間より長ければ、比率を保って区間の長さに縮める', () => {
+		expect(fitFades(1, 2, 10)).toEqual([1, 2]);
+		expect(fitFades(2, 2, 2)).toEqual([1, 1]);
+		expect(fitFades(1, 0, 0.5)).toEqual([0.5, 0]);
+	});
+});
+
+describe('無音の検出', () => {
+	it('silencedetect のログから無音を読み、音のある区間を余白付きで返す', () => {
+		const silences = parseSilences(
+			[
+				'[silencedetect @ 0x1] silence_start: -0.01',
+				'[silencedetect @ 0x1] silence_end: 1.5 | silence_duration: 1.51',
+				'[silencedetect @ 0x1] silence_start: 4',
+				'[silencedetect @ 0x1] silence_end: 4.2 | silence_duration: 0.2',
+				'[silencedetect @ 0x1] silence_start: 8'
+			],
+			10
+		);
+		expect(silences).toEqual([
+			{ start: 0, end: 1.5 },
+			{ start: 4, end: 4.2 },
+			{ start: 8, end: 10 }
+		]);
+		// 余白 0.15 秒で 4.0〜4.2 の無音の前後が重なるため、1つにまとめる
+		const ranges = soundRanges(silences, 10);
+		expect(ranges).toHaveLength(1);
+		expect(ranges[0].start).toBeCloseTo(1.35);
+		expect(ranges[0].end).toBeCloseTo(8.15);
+		expect(soundRanges([{ start: 0, end: 10 }], 10)).toEqual([]);
+		expect(soundRanges([], 10)).toEqual([{ start: 0, end: 10 }]);
+	});
+});
+
 describe('buildPreviewArgs', () => {
 	it('素材の音声だけにノイズ軽減をかけて MP3 にする', () => {
 		expect(
-			buildPreviewArgs('/m0/source.mp4', { method: 'fft', strength: 'medium' }, 1, 'p.mp3')
+			buildPreviewArgs(
+				'/m0/source.mp4',
+				audio({ noise: { method: 'fft', strength: 'medium' } }),
+				'p.mp3'
+			)
 		).toEqual([
 			'-hide_banner',
 			'-i',

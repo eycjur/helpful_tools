@@ -1,9 +1,9 @@
 <script lang="ts">
 	import Icon from '@iconify/svelte';
 	import { onDestroy, untrack } from 'svelte';
-	import { formatTime, type MediaKind } from './media-edit';
+	import { fitFades, formatTime, type MediaKind } from './media-edit';
 	import { clipOffsets, locate, totalLength, type Clip } from './sequence';
-	import { processedAudioUrl, type Material } from './types';
+	import { orientStyle, processedAudioUrl, type Material } from './types';
 
 	let {
 		kind,
@@ -27,6 +27,16 @@
 	/** 動画のとき、ノイズ軽減後の音を映像と並べて流す（映像は消音にする） */
 	let dub = $state<HTMLAudioElement | undefined>();
 	let dubbing = false;
+	/** フェード中の音量・明るさ（0〜1） */
+	let fade = $state(1);
+	/** 表示中の素材。向きの設定を変えたら、すぐ見た目に反映する */
+	let shownId = $state<number | null>(null);
+	const orient = $derived.by(() => {
+		const m = shownId === null ? undefined : materials.get(shownId);
+		return kind === 'video' && m
+			? orientStyle(m.video, m.probe?.width ?? null, m.probe?.height ?? null)
+			: '';
+	});
 	let index = -1;
 	/** 読み込み・シークの呼び出しが重なったとき、古いものを捨てるための番号 */
 	let token = 0;
@@ -87,6 +97,7 @@
 		el.currentTime = time;
 		el.muted = withDub;
 		dubbing = withDub;
+		shownId = material.id;
 		if (withDub && dub) dub.currentTime = time;
 		else dub?.pause();
 		return true;
@@ -120,6 +131,9 @@
 		media?.pause();
 		dub?.pause();
 		playing = false;
+		fade = 1;
+		if (media) media.volume = 1;
+		if (dub) dub.volume = 1;
 	}
 
 	/** 区間を切り替えている間（読み込み・シーク中）は、終わりの判定をしない */
@@ -142,6 +156,8 @@
 		const shown = await show(material, time);
 		switching = false;
 		if (!shown || !playing) return;
+		// 再生を始める前にフェードの音量にしておく（次の tick まで全音量で鳴らさない）
+		applyFade(clip, time);
 		await Promise.all([media.play(), dubbing ? dub?.play() : null]).catch(() => stop());
 	}
 
@@ -175,10 +191,23 @@
 			else void startClip(index + 1, next.start);
 		} else {
 			setPlayhead(offsets[index] + Math.max(0, el.currentTime - clip.start));
+			applyFade(clip, el.currentTime);
 		}
 		// 映像と軽減後の音がずれたら、音を映像の位置に合わせる
 		if (dubbing && dub && Math.abs(dub.currentTime - el.currentTime) > MAX_DRIFT)
 			dub.currentTime = el.currentTime;
+	}
+
+	/** 区間のフェードを、音量（と動画の明るさ）で再現する */
+	function applyFade(clip: Clip, time: number) {
+		// 書き出しと同じく、区間より長いフェードは比率を保って縮める
+		const [fadeIn, fadeOut] = fitFades(clip.fadeIn, clip.fadeOut, clip.end - clip.start);
+		let level = 1;
+		if (fadeIn > 0) level = Math.min(level, (time - clip.start) / fadeIn);
+		if (fadeOut > 0) level = Math.min(level, (clip.end - time) / fadeOut);
+		fade = Math.max(0, Math.min(1, level));
+		const target = dubbing ? dub : media;
+		if (target) target.volume = fade;
 	}
 
 	async function play() {
@@ -207,7 +236,14 @@
 <div class="rounded-lg border border-gray-200 bg-white p-3">
 	{#if kind === 'video'}
 		<!-- svelte-ignore a11y_media_has_caption -->
-		<video bind:this={media} playsinline class="mb-2 max-h-80 w-full rounded bg-black"></video>
+		<div class="mb-2 overflow-hidden rounded bg-black">
+			<video
+				bind:this={media}
+				playsinline
+				class="max-h-80 w-full"
+				style="opacity: {fade}; transform: {orient}"
+			></video>
+		</div>
 		<audio bind:this={dub} class="hidden"></audio>
 	{:else}
 		<audio bind:this={media} class="hidden"></audio>
