@@ -191,7 +191,7 @@ export function parseProbe(log: string[]): ProbeInfo {
 export type NoiseSetting = { method: NoiseMethod; strength: NoiseStrength };
 
 /** 音量の倍率の選択肢（FFmpeg の引数に使うため、この中の値だけを受け付ける） */
-export const GAINS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
+export const GAINS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 10];
 /** フェードの長さ（秒）の選択肢 */
 export const FADES = [0, 0.5, 1, 2];
 export type Rotation = 0 | 90 | 180 | 270;

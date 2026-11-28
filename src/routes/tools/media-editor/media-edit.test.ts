@@ -264,7 +264,8 @@ describe('audioFilter', () => {
 		expect(
 			audioFilter(audio({ noise: { method: 'fft', strength: 'low' }, gain: 2, highpass: true }))
 		).toBe('highpass=f=80,afftdn=nr=6:nf=-50:tn=1,volume=2');
-		expect(() => audioFilter(audio({ gain: 10 }))).toThrow('無効な音量');
+		expect(audioFilter(audio({ gain: 10 }))).toBe('volume=10');
+		expect(() => audioFilter(audio({ gain: 20 }))).toThrow('無効な音量');
 		const args = buildEditArgs(
 			[segment('a.wav', audioProbe, 0, 10, none, 3), segment('b.wav', audioProbe)],
 			{ kind: 'audio', format: 'mp3' },
