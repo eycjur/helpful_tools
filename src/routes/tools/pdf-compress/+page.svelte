@@ -5,7 +5,7 @@
 	import type { SpaceReport } from './pdf-optimizer';
 	import type { CompressProgress, CompressResult, CompressStage } from './compress';
 	import { customFrom, resolveSettings, type LevelKey } from './levels';
-	import { formatSize } from './format';
+	import { formatSize } from '../_shared/format-size';
 	import { analyzeInWorker, CancelledError, compressInWorker, type Job } from './worker-client';
 	import CompressOptions from './CompressOptions.svelte';
 	import SpaceBreakdown from './SpaceBreakdown.svelte';

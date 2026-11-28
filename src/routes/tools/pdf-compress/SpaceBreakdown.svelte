@@ -5,7 +5,7 @@
 		type SpaceCategory,
 		type SpaceReport
 	} from './pdf-optimizer';
-	import { formatSize } from './format';
+	import { formatSize } from '../_shared/format-size';
 
 	let { before, after }: { before: SpaceReport; after: SpaceReport | null } = $props();
 

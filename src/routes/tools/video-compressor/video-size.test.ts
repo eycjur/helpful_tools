@@ -1,37 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { calculateAspectRatioConstrainedSize, hasValidVideoLimits } from './video-size';
+import { fitShortEdge } from './video-size';
 
-describe('calculateAspectRatioConstrainedSize', () => {
-	it('keeps tiny videos at their original dimensions', () => {
-		expect(calculateAspectRatioConstrainedSize(4, 4, 3840, 2160)).toEqual({ width: 4, height: 4 });
+describe('fitShortEdge', () => {
+	it('横長・縦長とも短辺を上限に合わせる', () => {
+		expect(fitShortEdge(1920, 1080, 720)).toEqual({ width: 1280, height: 720 });
+		expect(fitShortEdge(1080, 1920, 720)).toEqual({ width: 720, height: 1280 });
 	});
 
-	it('stays within the requested limits for landscape and portrait video', () => {
-		expect(calculateAspectRatioConstrainedSize(1920, 1080, 999, 999)).toEqual({
-			width: 999,
-			height: 562
-		});
-		expect(calculateAspectRatioConstrainedSize(1080, 1920, 999, 999)).toEqual({
-			width: 562,
-			height: 999
-		});
+	it('縮小する場合は縦横とも偶数に丸める', () => {
+		expect(fitShortEdge(1366, 768, 720)).toEqual({ width: 1280, height: 720 });
+		expect(fitShortEdge(1000, 999, 333)).toEqual({ width: 334, height: 334 });
 	});
 
-	it('keeps the shorter side at least one pixel wide', () => {
-		expect(calculateAspectRatioConstrainedSize(1, 2000, 1, 100)).toEqual({
-			width: 1,
-			height: 100
-		});
-	});
-});
-
-describe('hasValidVideoLimits', () => {
-	it('accepts both endpoints and rejects values outside the integer limits', () => {
-		expect(hasValidVideoLimits(1, 1)).toBe(true);
-		expect(hasValidVideoLimits(7680, 4320)).toBe(true);
-		expect(hasValidVideoLimits(0, 1)).toBe(false);
-		expect(hasValidVideoLimits(7680, 4321)).toBe(false);
-		expect(hasValidVideoLimits(10.5, 20)).toBe(false);
-		expect(hasValidVideoLimits(10, NaN)).toBe(false);
+	it('上限より小さい動画と「縮小しない」は元の大きさのまま', () => {
+		expect(fitShortEdge(640, 360, 720)).toEqual({ width: 640, height: 360 });
+		expect(fitShortEdge(3840, 2160, null)).toEqual({ width: 3840, height: 2160 });
 	});
 });

@@ -4,7 +4,9 @@
 	import { isVideoFile, videoFileAccept } from '../_shared/video-file';
 	import Icon from '@iconify/svelte';
 	import { onMount, onDestroy } from 'svelte';
-	import { calculateAspectRatioConstrainedSize, hasValidVideoLimits } from './video-size';
+	import { fitShortEdge } from './video-size';
+	import { customFrom, resolveSettings, type LevelKey, type VideoCompressSettings } from './levels';
+	import CompressOptions from './CompressOptions.svelte';
 
 	const tool = tools.find((t) => t.name === 'video-compressor');
 
@@ -22,14 +24,12 @@
 	let compressionProgress = 0;
 	let dragOver = false;
 
-	// 圧縮設定（デフォルトはMP4、4K対応）
+	// 圧縮設定。出力形式はブラウザが対応する形式から選ぶため、レベルとは別に持つ
+	let level: LevelKey | 'custom' = 'medium';
+	let custom = customFrom('medium');
+	$: settings = resolveSettings(level, custom);
 	let compressionSettings = {
-		videoBitsPerSecond: 1000000, // 1Mbps
-		audioBitsPerSecond: 128000, // 128kbps
-		mimeType: 'video/mp4;codecs=h264', // MP4をデフォルトに
-		quality: 0.8,
-		maxWidth: 3840,
-		maxHeight: 2160
+		mimeType: 'video/mp4;codecs=h264' // MP4をデフォルトに
 	};
 
 	// 動画情報
@@ -155,16 +155,6 @@
 					? Math.round((originalFile.size * 8) / originalVideoEl.duration)
 					: 0
 		};
-
-		// 圧縮設定の自動調整（アスペクト比を維持、4K対応）
-		const { width: autoMaxWidth, height: autoMaxHeight } = calculateAspectRatioConstrainedSize(
-			originalStats.width,
-			originalStats.height,
-			3840,
-			2160
-		);
-		compressionSettings.maxWidth = autoMaxWidth;
-		compressionSettings.maxHeight = autoMaxHeight;
 	}
 
 	// 動画圧縮処理
@@ -174,12 +164,8 @@
 		const { width, height } = originalStats;
 		if (!file || !video || !width || !height || isCompressing) return;
 
-		const { maxWidth, maxHeight, mimeType, videoBitsPerSecond, audioBitsPerSecond } =
-			compressionSettings;
-		if (!hasValidVideoLimits(maxWidth, maxHeight)) {
-			alert('最大幅は1〜7680、最大高さは1〜4320の整数を入力してください');
-			return;
-		}
+		const { mimeType } = compressionSettings;
+		const { maxShortEdge, videoBitsPerSecond, audioBitsPerSecond } = settings;
 
 		const controller = new AbortController();
 		compression = controller;
@@ -194,11 +180,10 @@
 		let recorder: MediaRecorder | undefined;
 		let frame = 0;
 		try {
-			const { width: targetWidth, height: targetHeight } = calculateAspectRatioConstrainedSize(
+			const { width: targetWidth, height: targetHeight } = fitShortEdge(
 				width,
 				height,
-				maxWidth,
-				maxHeight
+				maxShortEdge
 			);
 			const canvas = hiddenCanvas;
 			canvas.width = targetWidth;
@@ -369,7 +354,7 @@
 	}
 
 	// 想定される圧縮後のファイルサイズを計算（解像度変更を考慮）
-	function calculateEstimatedSize(): number {
+	function calculateEstimatedSize(settings: VideoCompressSettings): number {
 		if (
 			!Number.isFinite(originalStats.duration) ||
 			originalStats.duration <= 0 ||
@@ -379,11 +364,10 @@
 			return 0;
 
 		// 解像度変更による影響を計算（アスペクト比を維持）
-		const { width: targetWidth, height: targetHeight } = calculateAspectRatioConstrainedSize(
+		const { width: targetWidth, height: targetHeight } = fitShortEdge(
 			originalStats.width,
 			originalStats.height,
-			compressionSettings.maxWidth,
-			compressionSettings.maxHeight
+			settings.maxShortEdge
 		);
 
 		const originalPixels = originalStats.width * originalStats.height;
@@ -391,17 +375,16 @@
 		const resolutionRatio = targetPixels / originalPixels;
 
 		// 解像度が下がる場合は、同じビットレートでより効率的に圧縮できると仮定
-		const adjustedVideoBitrate =
-			compressionSettings.videoBitsPerSecond * Math.sqrt(resolutionRatio);
-		const totalBitrate = adjustedVideoBitrate + compressionSettings.audioBitsPerSecond;
+		const adjustedVideoBitrate = settings.videoBitsPerSecond * Math.sqrt(resolutionRatio);
+		const totalBitrate = adjustedVideoBitrate + settings.audioBitsPerSecond;
 
 		return Math.round((totalBitrate * originalStats.duration) / 8);
 	}
 
 	// 想定サイズと現在のサイズとの削減率を計算
-	function calculateEstimatedReduction(): number {
+	function calculateEstimatedReduction(settings: VideoCompressSettings): number {
 		if (!originalStats.size) return 0;
-		const estimatedSize = calculateEstimatedSize();
+		const estimatedSize = calculateEstimatedSize(settings);
 		return ((originalStats.size - estimatedSize) / originalStats.size) * 100;
 	}
 </script>
@@ -414,72 +397,8 @@
 
 	<!-- 圧縮設定 -->
 	<div class="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
-		<div class="rounded-lg border border-gray-200 bg-white p-4">
-			<h3 class="mb-3 font-medium text-gray-900">画質設定</h3>
-			<div class="space-y-3">
-				<div>
-					<label for="video-bitrate-range" class="block text-sm font-medium text-gray-700">
-						動画ビットレート: {formatBitrate(compressionSettings.videoBitsPerSecond)}
-					</label>
-					<input
-						id="video-bitrate-range"
-						type="range"
-						min="100000"
-						max="10000000"
-						step="100000"
-						bind:value={compressionSettings.videoBitsPerSecond}
-						class="mt-1 w-full"
-					/>
-				</div>
-				<div>
-					<label for="audio-bitrate-range" class="block text-sm font-medium text-gray-700">
-						音声ビットレート: {Math.round(compressionSettings.audioBitsPerSecond / 1000)} kbps
-					</label>
-					<input
-						id="audio-bitrate-range"
-						type="range"
-						min="64000"
-						max="320000"
-						step="32000"
-						bind:value={compressionSettings.audioBitsPerSecond}
-						class="mt-1 w-full"
-					/>
-				</div>
-			</div>
-		</div>
-
-		<div class="rounded-lg border border-gray-200 bg-white p-4">
-			<h3 class="mb-3 font-medium text-gray-900">解像度設定</h3>
-			<div class="space-y-3">
-				<div>
-					<label for="max-width-input" class="block text-sm font-medium text-gray-700"
-						>最大幅 (px)</label
-					>
-					<input
-						id="max-width-input"
-						type="number"
-						bind:value={compressionSettings.maxWidth}
-						min="1"
-						max="7680"
-						step="1"
-						class="mt-1 w-full rounded border border-gray-300 px-3 py-2"
-					/>
-				</div>
-				<div>
-					<label for="max-height-input" class="block text-sm font-medium text-gray-700"
-						>最大高さ (px)</label
-					>
-					<input
-						id="max-height-input"
-						type="number"
-						bind:value={compressionSettings.maxHeight}
-						min="1"
-						max="4320"
-						step="1"
-						class="mt-1 w-full rounded border border-gray-300 px-3 py-2"
-					/>
-				</div>
-			</div>
+		<div class="rounded-lg border border-gray-200 bg-white p-4 lg:col-span-2">
+			<CompressOptions bind:level bind:custom disabled={isCompressing} />
 		</div>
 
 		<div class="rounded-lg border border-gray-200 bg-white p-4">
@@ -570,9 +489,9 @@
 	</div>
 
 	<!-- 想定容量表示 -->
-	{#if Number.isFinite(originalStats.duration) && originalStats.duration > 0 && hasValidVideoLimits(compressionSettings.maxWidth, compressionSettings.maxHeight)}
-		{@const estimatedSize = calculateEstimatedSize()}
-		{@const estimatedReduction = calculateEstimatedReduction()}
+	{#if Number.isFinite(originalStats.duration) && originalStats.duration > 0}
+		{@const estimatedSize = calculateEstimatedSize(settings)}
+		{@const estimatedReduction = calculateEstimatedReduction(settings)}
 		<div class="mb-6 rounded-lg border border-blue-200 bg-blue-50 p-4">
 			<div class="flex items-center justify-between">
 				<div class="flex items-center">

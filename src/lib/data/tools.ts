@@ -114,6 +114,13 @@ export const tools: Tool[] = [
 		category: '画像・メディア'
 	},
 	{
+		nameJa: '画像圧縮',
+		name: 'image-compress',
+		description: '画像を縮小・再圧縮してファイルサイズを削減します（複数枚対応）',
+		icon: 'mdi:image-size-select-small',
+		category: '画像・メディア'
+	},
+	{
 		nameJa: '画像メタデータ表示・削除',
 		name: 'image-metadata',
 		description: 'EXIF・C2PAメタデータを表示し、AI生成メタデータを検出・削除します',
