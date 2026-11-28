@@ -37,7 +37,7 @@
 		type Clip
 	} from './sequence';
 	import { computeLevels, waveformArgs, waveformChannels } from './waveform';
-	import { sameNoise, type Material } from './types';
+	import { needsProcessing, sameNoise, type Material } from './types';
 	import MaterialCard from './MaterialCard.svelte';
 	import SequencePlayer from './SequencePlayer.svelte';
 	import Timeline from './Timeline.svelte';
@@ -177,6 +177,7 @@
 				error: '',
 				levels: null,
 				noise: { method: 'none', strength: 'medium' },
+				gain: 1,
 				preview: null,
 				previewing: false,
 				previewError: ''
@@ -243,6 +244,7 @@
 		const m = live(id);
 		if (!m || m.previewing) return;
 		const noise = { ...m.noise };
+		const gain = m.gain;
 		m.previewing = true;
 		m.previewError = '';
 		try {
@@ -253,7 +255,7 @@
 				const pcm = `preview${id}.pcm`;
 				try {
 					await prepareNoise(ctx, [noise]);
-					const args = buildPreviewArgs(await ctx.mount(id, current.file), noise, out);
+					const args = buildPreviewArgs(await ctx.mount(id, current.file), noise, gain, out);
 					if ((await ctx.exec(args)) !== 0) throw new Error('試聴用の音声を作れませんでした');
 					const blob = new Blob([new Uint8Array(await ctx.readFile(out))], {
 						type: 'audio/mpeg'
@@ -273,7 +275,12 @@
 			const current = live(id);
 			if (!current || !made) return;
 			if (current.preview) URL.revokeObjectURL(current.preview.url);
-			current.preview = { url: URL.createObjectURL(made.blob), noise, levels: made.levels };
+			current.preview = {
+				url: URL.createObjectURL(made.blob),
+				noise,
+				gain,
+				levels: made.levels
+			};
 		} catch (err) {
 			const current = live(id);
 			if (current && !lifecycle.signal.aborted)
@@ -284,7 +291,10 @@
 				current.previewing = false;
 				// 作っている間に設定が変わっていたら、いまの設定で作り直す
 				// （作った設定が失敗していても、いまの設定は別なので作る。同じ設定では繰り返さない）
-				if (current.noise.method !== 'none' && !sameNoise(current.noise, noise)) {
+				if (
+					needsProcessing(current) &&
+					(!sameNoise(current.noise, noise) || current.gain !== gain)
+				) {
 					current.previewError = '';
 					void makePreview(id);
 				}
@@ -292,13 +302,14 @@
 		}
 	}
 
-	function setNoise(id: number, noise: NoiseSetting) {
+	function setAudio(id: number, change: { noise?: NoiseSetting; gain?: number }) {
 		const m = live(id);
 		if (!m) return;
-		m.noise = noise;
+		if (change.noise) m.noise = change.noise;
+		if (change.gain !== undefined) m.gain = change.gain;
 		revokeResult();
-		// 試聴とプレビューに使う、ノイズ軽減後の音をバックグラウンドで作る
-		if (noise.method !== 'none') void makePreview(id);
+		// 試聴とプレビューに使う、処理後の音をバックグラウンドで作る
+		if (needsProcessing(m)) void makePreview(id);
 	}
 
 	function removeMaterial(id: number) {
@@ -373,7 +384,15 @@
 		const parts = clips.flatMap((clip) => {
 			const m = materialMap.get(clip.materialId);
 			return m?.probe
-				? [{ clip: { ...clip }, file: m.file, probe: m.probe, noise: { ...m.noise } }]
+				? [
+						{
+							clip: { ...clip },
+							file: m.file,
+							probe: m.probe,
+							noise: { ...m.noise },
+							gain: m.gain
+						}
+					]
 				: [];
 		});
 		const format = currentKind === 'video' ? videoFormat : audioFormat;
@@ -396,7 +415,8 @@
 						start: p.clip.start,
 						end: p.clip.end,
 						probe: p.probe,
-						noise: p.noise
+						noise: p.noise,
+						gain: p.gain
 					});
 				const output = `output.${format}`;
 				const args = buildEditArgs(segments, plan, output);
@@ -558,7 +578,8 @@
 						<MaterialCard
 							{material}
 							disabled={isExporting}
-							onNoise={(noise) => setNoise(material.id, noise)}
+							onNoise={(noise) => setAudio(material.id, { noise })}
+							onGain={(gain) => setAudio(material.id, { gain })}
 							onPreview={() => makePreview(material.id)}
 							onAdd={() => addToSequence(material.id)}
 							onRemove={() => removeMaterial(material.id)}

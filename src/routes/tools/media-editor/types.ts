@@ -12,8 +12,15 @@ export type Material = {
 	/** 音量のグラフ。作成中・音声なしは null */
 	levels: Float32Array | null;
 	noise: NoiseSetting;
-	/** ノイズ軽減した音声（試聴とシーケンスのプレビューに使う）。設定を変えたら作り直す */
-	preview: { url: string; noise: NoiseSetting; levels: Float32Array | null } | null;
+	/** 音量の倍率（GAINS のいずれか） */
+	gain: number;
+	/** ノイズ軽減・音量の変更をした音声（試聴とシーケンスのプレビューに使う）。設定を変えたら作り直す */
+	preview: {
+		url: string;
+		noise: NoiseSetting;
+		gain: number;
+		levels: Float32Array | null;
+	} | null;
 	previewing: boolean;
 	previewError: string;
 };
@@ -25,18 +32,32 @@ export function sameNoise(a: NoiseSetting, b: NoiseSetting): boolean {
 	return a.method === b.method && a.strength === b.strength;
 }
 
-/** いまの設定でノイズ軽減した音声があればその URL。なし・作成中・設定が古いなら null */
-export function processedAudioUrl(material: Material): string | null {
-	const { noise, preview } = material;
-	return noise.method !== 'none' && preview && sameNoise(preview.noise, noise) ? preview.url : null;
+/** ノイズ軽減か音量の変更をする（処理後の音を作る必要がある）か */
+export function needsProcessing(setting: { noise: NoiseSetting; gain: number }): boolean {
+	return setting.noise.method !== 'none' || setting.gain !== 1;
 }
 
-/** 音量のグラフに使う値。いまの設定でノイズ軽減した音があればその音量、なければ元の音量 */
+/** 処理後の音が、いまの設定で作ったものか */
+function isCurrent(
+	material: Material
+): material is Material & { preview: NonNullable<Material['preview']> } {
+	const { preview } = material;
+	return (
+		needsProcessing(material) &&
+		preview !== null &&
+		sameNoise(preview.noise, material.noise) &&
+		preview.gain === material.gain
+	);
+}
+
+/** いまの設定で処理した音声があればその URL。処理なし・作成中・設定が古いなら null */
+export function processedAudioUrl(material: Material): string | null {
+	return isCurrent(material) ? material.preview.url : null;
+}
+
+/** 音量のグラフに使う値。いまの設定で処理した音があればその音量、なければ元の音量 */
 export function displayLevels(material: Material): Float32Array | null {
-	const { noise, preview } = material;
-	if (noise.method !== 'none' && preview?.levels && sameNoise(preview.noise, noise))
-		return preview.levels;
-	return material.levels;
+	return isCurrent(material) && material.preview.levels ? material.preview.levels : material.levels;
 }
 
 const MATERIAL_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4'];

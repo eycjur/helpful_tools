@@ -4,6 +4,7 @@
 	import { formatSize } from '../_shared/format-size';
 	import {
 		formatTime,
+		GAINS,
 		NOISE_METHODS,
 		NOISE_STRENGTHS,
 		type NoiseMethod,
@@ -15,6 +16,7 @@
 		MATERIAL_DRAG_TYPE,
 		materialColor,
 		processedAudioUrl,
+		needsProcessing,
 		type Material
 	} from './types';
 	import Waveform from './Waveform.svelte';
@@ -23,6 +25,7 @@
 		material,
 		disabled = false,
 		onNoise,
+		onGain,
 		onPreview,
 		onAdd,
 		onRemove
@@ -30,6 +33,7 @@
 		material: Material;
 		disabled?: boolean;
 		onNoise: (noise: NoiseSetting) => void;
+		onGain: (gain: number) => void;
 		onPreview: () => void;
 		onAdd: () => void;
 		onRemove: () => void;
@@ -174,7 +178,7 @@
 		{#if hasAudio && !material.levels}
 			<p class="mb-2 text-xs text-gray-500">音量のグラフを作成中...</p>
 		{:else if hasAudio && material.preview && displayLevels(material) === material.preview.levels}
-			<p class="mb-2 text-xs text-gray-500">ノイズ軽減後の音を再生・表示しています</p>
+			<p class="mb-2 text-xs text-gray-500">処理後の音を再生・表示しています</p>
 		{/if}
 
 		{#if hasAudio}
@@ -214,9 +218,24 @@
 							{/each}
 						</select>
 					</label>
-					<!-- ノイズ軽減後の音は設定を変えると自動で作る。失敗したときだけ作り直せる -->
+				{/if}
+				<label class="flex items-center gap-1">
+					<span class="text-gray-700">音量</span>
+					<select
+						value={String(material.gain)}
+						onchange={(e) => onGain(Number((e.currentTarget as HTMLSelectElement).value))}
+						{disabled}
+						class="rounded border border-gray-300 px-1 py-0.5"
+					>
+						{#each GAINS as gain (gain)}
+							<option value={String(gain)}>×{gain}</option>
+						{/each}
+					</select>
+				</label>
+				<!-- 処理後の音は設定を変えると自動で作る。失敗したときだけ作り直せる -->
+				{#if needsProcessing(material)}
 					{#if material.previewing}
-						<span class="text-xs text-gray-500">ノイズ軽減後の音を作成中...</span>
+						<span class="text-xs text-gray-500">処理後の音を作成中...</span>
 					{:else if material.previewError}
 						<button
 							onclick={onPreview}
@@ -229,6 +248,11 @@
 			</div>
 			{#if material.noise.method !== 'none'}
 				<p class="mt-1 text-xs text-gray-600">{NOISE_METHODS[material.noise.method].note}</p>
+			{/if}
+			{#if material.gain > 1}
+				<p class="mt-1 text-xs text-amber-700">
+					音量を上げると、大きな音の部分が割れる（歪む）ことがあります
+				</p>
 			{/if}
 			{#if material.previewError}
 				<p class="mt-1 text-xs text-red-600">{material.previewError}</p>

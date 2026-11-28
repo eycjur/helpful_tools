@@ -23,9 +23,11 @@ function material(overrides: Partial<Material>): Material {
 		error: '',
 		levels: null,
 		noise: { method: 'rnnoise', strength: 'medium' },
+		gain: 1,
 		preview: {
 			url: 'blob:processed',
 			noise: { method: 'rnnoise', strength: 'medium' },
+			gain: 1,
 			levels: null
 		},
 		previewing: false,
@@ -48,7 +50,11 @@ it('ノイズ軽減後の音は、設定が今のものと同じときだけ使�
 it('音量のグラフは、いまの設定で軽減した音の音量があればそれを使う', () => {
 	const original = new Float32Array([1]);
 	const processed = new Float32Array([0.5]);
-	const preview = { url: 'blob:p', noise: { method: 'fft' as const, strength: 'low' as const } };
+	const preview = {
+		url: 'blob:p',
+		noise: { method: 'fft' as const, strength: 'low' as const },
+		gain: 1
+	};
 	const noise = preview.noise;
 	expect(
 		displayLevels(material({ levels: original, noise, preview: { ...preview, levels: processed } }))
@@ -72,6 +78,19 @@ it('音量のグラフは、いまの設定で軽減した音の音量があれ�
 			})
 		)
 	).toBe(original);
+	// 音量だけを変えたときも、その設定で作った処理後の音を使う
+	expect(
+		processedAudioUrl(
+			material({
+				noise: { method: 'none', strength: 'low' },
+				gain: 2,
+				preview: { ...preview, noise: { method: 'none', strength: 'low' }, gain: 2, levels: null }
+			})
+		)
+	).toBe('blob:p');
+	expect(
+		processedAudioUrl(material({ noise, gain: 3, preview: { ...preview, levels: null } }))
+	).toBeNull();
 	expect(
 		displayLevels(material({ levels: original, noise, preview: { ...preview, levels: null } }))
 	).toBe(original);
@@ -99,7 +118,7 @@ it('動画では映像を消音にし、ノイズ軽減後の音を並べて再�
 
 	await fireEvent.click(screen.getByRole('button', { name: 'シーケンスを再生' }));
 	await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(2));
-	expect(screen.getByText('ノイズ軽減を設定した素材は、軽減後の音で再生します')).toBeTruthy();
+	expect(screen.getByText('ノイズ軽減・音量を設定した素材は、処理後の音で再生します')).toBeTruthy();
 
 	// 再生中にノイズ軽減を外すと、今の位置から元の音で流し直す
 	await rerender({
@@ -118,7 +137,7 @@ it('音声では元の音を軽減後の音に差し替え、まだなければ�
 	});
 	const audio = container.querySelector('audio')!;
 	await vi.waitFor(() => expect(audio.getAttribute('src')).toBe('blob:video'));
-	expect(screen.getByText('ノイズ軽減後の音を作成中の素材は、元の音で再生します')).toBeTruthy();
+	expect(screen.getByText('処理後の音を作成中の素材は、元の音で再生します')).toBeTruthy();
 	audio.dispatchEvent(new Event('loadedmetadata'));
 
 	await rerender({ materials: new Map([[1, material({})]]), playhead: 0.5 });

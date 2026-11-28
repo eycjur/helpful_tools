@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	buildEditArgs,
+	audioFilter,
 	buildPreviewArgs,
 	canCopyVideo,
 	defaultFormat,
@@ -39,9 +40,10 @@ function segment(
 	probe: ProbeInfo,
 	start = 0,
 	end = probe.duration ?? 10,
-	noise = none
+	noise = none,
+	gain = 1
 ): Segment {
-	return { input, start, end, probe, noise };
+	return { input, start, end, probe, noise, gain };
 }
 
 function filterOf(args: string[]): string {
@@ -232,10 +234,29 @@ describe('noiseFilter', () => {
 	});
 });
 
+describe('audioFilter', () => {
+	it('ノイズ軽減の後に音量を変え、選択肢にない倍率は拒否する', () => {
+		expect(audioFilter(none, 1)).toBe('anull');
+		expect(audioFilter(none, 2)).toBe('volume=2');
+		expect(audioFilter({ method: 'fft', strength: 'low' }, 0.5)).toBe(
+			'afftdn=nr=6:nf=-50:tn=1,volume=0.5'
+		);
+		expect(() => audioFilter(none, 10)).toThrow('無効な音量');
+		const args = buildEditArgs(
+			[segment('a.wav', audioProbe, 0, 10, none, 3), segment('b.wav', audioProbe)],
+			{ kind: 'audio', format: 'mp3' },
+			'o.mp3'
+		);
+		expect(args[args.indexOf('-filter_complex') + 1]).toBe(
+			'[0:a:0]volume=3[a0];[1:a:0]anull[a1];[a0][a1]concat=n=2:v=0:a=1[aout]'
+		);
+	});
+});
+
 describe('buildPreviewArgs', () => {
 	it('素材の音声だけにノイズ軽減をかけて MP3 にする', () => {
 		expect(
-			buildPreviewArgs('/m0/source.mp4', { method: 'fft', strength: 'medium' }, 'p.mp3')
+			buildPreviewArgs('/m0/source.mp4', { method: 'fft', strength: 'medium' }, 1, 'p.mp3')
 		).toEqual([
 			'-hide_banner',
 			'-i',

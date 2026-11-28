@@ -190,13 +190,17 @@ export function parseProbe(log: string[]): ProbeInfo {
 
 export type NoiseSetting = { method: NoiseMethod; strength: NoiseStrength };
 
-/** 書き出す1つの区間（素材の start〜end 秒）と、その素材のノイズ軽減の設定 */
+/** 音量の倍率の選択肢（FFmpeg の引数に使うため、この中の値だけを受け付ける） */
+export const GAINS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
+
+/** 書き出す1つの区間（素材の start〜end 秒）と、その素材のノイズ軽減・音量の設定 */
 export type Segment = {
 	input: string;
 	start: number;
 	end: number;
 	probe: ProbeInfo;
 	noise: NoiseSetting;
+	gain: number;
 };
 
 export type OutputPlan =
@@ -214,6 +218,14 @@ export function noiseFilter({ method, strength }: NoiseSetting): string {
 	// 一定のノイズを先に除くと、RNNoise が話し声とそれ以外を分けやすくなる
 	if (method === 'both') return `${fft},${rnnoise}`;
 	throw new Error('無効なノイズ軽減の方式です');
+}
+
+/** ノイズ軽減の後に音量を変えるフィルタ */
+export function audioFilter(noise: NoiseSetting, gain: number): string {
+	if (!GAINS.includes(gain)) throw new Error('無効な音量です');
+	const filter = noiseFilter(noise);
+	if (gain === 1) return filter;
+	return filter === 'anull' ? `volume=${gain}` : `${filter},volume=${gain}`;
 }
 
 function seconds(value: number): string {
@@ -267,7 +279,7 @@ export function buildEditArgs(segments: Segment[], plan: OutputPlan, output: str
 	const chains: string[] = [];
 	/** 区間 i の音声（ノイズ軽減済み）のラベル */
 	const audioOf = (i: number) => {
-		chains.push(`[${i}:a:0]${noiseFilter(segments[i].noise)}[a${i}]`);
+		chains.push(`[${i}:a:0]${audioFilter(segments[i].noise, segments[i].gain)}[a${i}]`);
 		return `[a${i}]`;
 	};
 
@@ -332,15 +344,20 @@ export function buildEditArgs(segments: Segment[], plan: OutputPlan, output: str
 	return args;
 }
 
-/** 素材のノイズ軽減を試聴するための、音声だけを MP3 にする引数 */
-export function buildPreviewArgs(input: string, noise: NoiseSetting, output: string): string[] {
+/** 素材のノイズ軽減・音量の変更を試聴するための、音声だけを MP3 にする引数 */
+export function buildPreviewArgs(
+	input: string,
+	noise: NoiseSetting,
+	gain: number,
+	output: string
+): string[] {
 	return [
 		'-hide_banner',
 		'-i',
 		input,
 		'-vn',
 		'-af',
-		noiseFilter(noise),
+		audioFilter(noise, gain),
 		'-c:a',
 		'libmp3lame',
 		'-b:a',

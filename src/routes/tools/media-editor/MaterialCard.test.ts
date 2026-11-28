@@ -25,6 +25,7 @@ function material(overrides: Partial<Material> = {}): Material {
 		error: '',
 		levels: new Float32Array([0.5]),
 		noise: { method: 'fft', strength: 'medium' },
+		gain: 1,
 		preview: null,
 		previewing: false,
 		previewError: '',
@@ -32,7 +33,13 @@ function material(overrides: Partial<Material> = {}): Material {
 	};
 }
 
-const handlers = { onNoise: vi.fn(), onPreview: vi.fn(), onAdd: vi.fn(), onRemove: vi.fn() };
+const handlers = {
+	onNoise: vi.fn(),
+	onGain: vi.fn(),
+	onPreview: vi.fn(),
+	onAdd: vi.fn(),
+	onRemove: vi.fn()
+};
 
 it('音量のグラフをクリックした位置へ動かし、軽減後の音ができたら同じ位置から切り替える', async () => {
 	vi.stubGlobal(
@@ -63,10 +70,28 @@ it('音量のグラフをクリックした位置へ動かし、軽減後の音�
 	// 軽減後の音ができたら、その音に切り替えて同じ位置から流す
 	const noise = { method: 'fft' as const, strength: 'medium' as const };
 	await rerender({
-		material: material({ preview: { url: 'blob:processed', noise, levels: null } })
+		material: material({ preview: { url: 'blob:processed', noise, gain: 1, levels: null } })
 	});
 	expect(audio.getAttribute('src')).toBe('blob:processed');
 	audio.currentTime = 0;
 	audio.dispatchEvent(new Event('loadedmetadata'));
 	expect(audio.currentTime).toBe(2.5);
+});
+
+it('音量の倍率を選ぶと数値で知らせ、上げたときは割れることを注意する', async () => {
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		}
+	);
+	const onGain = vi.fn();
+	const { rerender } = render(MaterialCard, { material: material(), ...handlers, onGain });
+	await fireEvent.change(screen.getByLabelText('音量'), { target: { value: '2' } });
+	expect(onGain).toHaveBeenCalledWith(2);
+	expect(screen.queryByText(/割れる/)).toBeNull();
+	await rerender({ material: material({ gain: 2 }) });
+	expect(screen.getByText(/割れる（歪む）ことがあります/)).toBeTruthy();
 });
