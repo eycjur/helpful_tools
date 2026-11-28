@@ -9,7 +9,7 @@
 		type NoiseSetting,
 		type NoiseStrength
 	} from './media-edit';
-	import { MATERIAL_DRAG_TYPE, type Material } from './types';
+	import { MATERIAL_DRAG_TYPE, processedAudioUrl, type Material } from './types';
 	import Waveform from './Waveform.svelte';
 
 	let {
@@ -31,11 +31,7 @@
 	const duration = $derived(material.probe?.duration ?? null);
 	const ready = $derived(duration !== null && !material.error);
 	const hasAudio = $derived(material.probe?.hasAudio ?? false);
-	const previewIsCurrent = $derived(
-		material.preview !== null &&
-			material.preview.noise.method === material.noise.method &&
-			material.preview.noise.strength === material.noise.strength
-	);
+	const previewIsCurrent = $derived(processedAudioUrl(material) !== null);
 
 	function onDragStart(e: DragEvent) {
 		if (!ready || !e.dataTransfer) return;
@@ -134,13 +130,17 @@
 							{/each}
 						</select>
 					</label>
-					<button
-						onclick={onPreview}
-						disabled={disabled || material.previewing || previewIsCurrent}
-						class="rounded border border-gray-300 px-2 py-0.5 text-xs hover:bg-gray-50 disabled:opacity-40"
-					>
-						{material.previewing ? '試聴用の音声を作成中...' : '試聴'}
-					</button>
+					<!-- ノイズ軽減後の音は設定を変えると自動で作る。失敗したときだけ作り直せる -->
+					{#if material.previewing}
+						<span class="text-xs text-gray-500">ノイズ軽減後の音を作成中...</span>
+					{:else if material.previewError}
+						<button
+							onclick={onPreview}
+							{disabled}
+							class="rounded border border-gray-300 px-2 py-0.5 text-xs hover:bg-gray-50 disabled:opacity-40"
+							>作り直す</button
+						>
+					{/if}
 				{/if}
 			</div>
 			{#if material.noise.method !== 'none'}

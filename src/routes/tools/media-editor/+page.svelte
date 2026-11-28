@@ -37,7 +37,7 @@
 		type Clip
 	} from './sequence';
 	import { computeLevels, waveformArgs, waveformChannels } from './waveform';
-	import type { Material } from './types';
+	import { sameNoise, type Material } from './types';
 	import MaterialCard from './MaterialCard.svelte';
 	import SequencePlayer from './SequencePlayer.svelte';
 	import Timeline from './Timeline.svelte';
@@ -266,14 +266,25 @@
 				current.previewError = err instanceof Error ? err.message : String(err);
 		} finally {
 			const current = live(id);
-			if (current) current.previewing = false;
+			if (current) {
+				current.previewing = false;
+				// 作っている間に設定が変わっていたら、いまの設定で作り直す
+				// （作った設定が失敗していても、いまの設定は別なので作る。同じ設定では繰り返さない）
+				if (current.noise.method !== 'none' && !sameNoise(current.noise, noise)) {
+					current.previewError = '';
+					void makePreview(id);
+				}
+			}
 		}
 	}
 
 	function setNoise(id: number, noise: NoiseSetting) {
 		const m = live(id);
-		if (m) m.noise = noise;
+		if (!m) return;
+		m.noise = noise;
 		revokeResult();
+		// 試聴とプレビューに使う、ノイズ軽減後の音をバックグラウンドで作る
+		if (noise.method !== 'none') void makePreview(id);
 	}
 
 	function removeMaterial(id: number) {

@@ -3,7 +3,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { formatTime, type MediaKind } from './media-edit';
 	import { clipOffsets, locate, totalLength, type Clip } from './sequence';
-	import type { Material } from './types';
+	import { processedAudioUrl, type Material } from './types';
 
 	let {
 		kind,
@@ -20,27 +20,75 @@
 		playing?: boolean;
 	} = $props();
 
+	/** 動画でノイズ軽減後の音を流すときに、映像と同期させるずれの上限（秒） */
+	const MAX_DRIFT = 0.15;
+
 	let media = $state<HTMLMediaElement | undefined>();
+	/** 動画のとき、ノイズ軽減後の音を映像と並べて流す（映像は消音にする） */
+	let dub = $state<HTMLAudioElement | undefined>();
+	let dubbing = false;
 	let index = -1;
 	/** 読み込み・シークの呼び出しが重なったとき、古いものを捨てるための番号 */
 	let token = 0;
 
 	const total = $derived(totalLength(clips));
+	/** 軽減後の音を作成中の素材を含むか */
+	const pending = $derived(
+		clips.some((c) => {
+			const m = materials.get(c.materialId);
+			return m !== undefined && m.previewing && processedAudioUrl(m) === null;
+		})
+	);
+	/** 各区間で流す音。再生中に変わったら（設定の変更・軽減後の音の完成）、今の位置から流し直す */
+	const audioKey = $derived(
+		clips
+			.map((c) => {
+				const m = materials.get(c.materialId);
+				return m ? (processedAudioUrl(m) ?? m.url) : '';
+			})
+			.join('|')
+	);
 
-	/** 素材を読み込み（必要なら）、素材の time 秒の位置を表示する */
-	async function show(url: string, time: number): Promise<boolean> {
+	$effect(() => {
+		void audioKey;
+		untrack(() => {
+			if (!playing || switching || !media || !clips[index]) return;
+			void startClip(index, media.currentTime);
+		});
+	});
+
+	async function load(el: HTMLMediaElement, url: string) {
+		if (el.getAttribute('src') === url) return;
+		el.setAttribute('src', url);
+		await new Promise<void>((resolve) => {
+			el.addEventListener('loadedmetadata', () => resolve(), { once: true });
+			el.addEventListener('error', () => resolve(), { once: true });
+		});
+	}
+
+	/**
+	 * 素材を読み込み（必要なら）、素材の time 秒の位置を表示する。ノイズ軽減後の音があれば、
+	 * 音声はそれに差し替え、動画は映像を消音にして軽減後の音を並べて流す
+	 */
+	async function show(material: Material, time: number): Promise<boolean> {
 		const el = media;
 		if (!el) return false;
 		const mine = ++token;
-		if (el.getAttribute('src') !== url) {
-			el.setAttribute('src', url);
-			await new Promise<void>((resolve) => {
-				el.addEventListener('loadedmetadata', () => resolve(), { once: true });
-				el.addEventListener('error', () => resolve(), { once: true });
-			});
-		}
+		// 読み込みを待つ間に、前の区間の軽減後の音が鳴り続けないよう先に止める
+		dub?.pause();
+		dubbing = false;
+		const processed = processedAudioUrl(material);
+		const withDub = kind === 'video' && processed !== null && dub !== undefined;
+		await Promise.all([
+			load(el, kind === 'audio' ? (processed ?? material.url) : material.url),
+			withDub && dub ? load(dub, processed) : null
+		]);
 		if (mine !== token) return false;
 		el.currentTime = time;
+		el.muted = withDub;
+		dubbing = withDub;
+		if (withDub && dub) dub.currentTime = time;
+		else dub?.pause();
 		return true;
 	}
 
@@ -62,7 +110,7 @@
 			const material = found && materials.get(list[found.index].materialId);
 			if (found && material) {
 				index = found.index;
-				void show(material.url, found.sourceTime);
+				void show(material, found.sourceTime);
 			}
 		});
 	});
@@ -70,6 +118,7 @@
 	function stop() {
 		clearInterval(timer);
 		media?.pause();
+		dub?.pause();
 		playing = false;
 	}
 
@@ -90,10 +139,10 @@
 		if (!material || !media) return stop();
 		index = i;
 		switching = true;
-		const shown = await show(material.url, time);
+		const shown = await show(material, time);
 		switching = false;
 		if (!shown || !playing) return;
-		await media.play().catch(() => stop());
+		await Promise.all([media.play(), dubbing ? dub?.play() : null]).catch(() => stop());
 	}
 
 	/**
@@ -127,6 +176,9 @@
 		} else {
 			setPlayhead(offsets[index] + Math.max(0, el.currentTime - clip.start));
 		}
+		// 映像と軽減後の音がずれたら、音を映像の位置に合わせる
+		if (dubbing && dub && Math.abs(dub.currentTime - el.currentTime) > MAX_DRIFT)
+			dub.currentTime = el.currentTime;
 	}
 
 	async function play() {
@@ -156,6 +208,7 @@
 	{#if kind === 'video'}
 		<!-- svelte-ignore a11y_media_has_caption -->
 		<video bind:this={media} playsinline class="mb-2 max-h-80 w-full rounded bg-black"></video>
+		<audio bind:this={dub} class="hidden"></audio>
 	{:else}
 		<audio bind:this={media} class="hidden"></audio>
 	{/if}
@@ -170,8 +223,10 @@
 		</button>
 		<span class="font-mono text-sm text-gray-700">{formatTime(playhead)} / {formatTime(total)}</span
 		>
-		<span class="text-xs text-gray-500"
-			>プレビューはノイズ軽減前の音です（素材の「試聴」で確認できます）</span
-		>
+		<span class="text-xs text-gray-500">
+			{pending
+				? 'ノイズ軽減後の音を作成中の素材は、元の音で再生します'
+				: 'ノイズ軽減を設定した素材は、軽減後の音で再生します'}
+		</span>
 	</div>
 </div>

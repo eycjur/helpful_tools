@@ -12,7 +12,7 @@ export type Material = {
 	/** 音量のグラフ。作成中・音声なしは null */
 	levels: Float32Array | null;
 	noise: NoiseSetting;
-	/** ノイズ軽減の試聴用の音声。設定を変えたら作り直す */
+	/** ノイズ軽減した音声（試聴とシーケンスのプレビューに使う）。設定を変えたら作り直す */
 	preview: { url: string; noise: NoiseSetting } | null;
 	previewing: boolean;
 	previewError: string;
@@ -20,3 +20,13 @@ export type Material = {
 
 /** ドラッグで運ぶデータの種類（素材をシーケンスへ落とす） */
 export const MATERIAL_DRAG_TYPE = 'application/x-media-editor-material';
+
+export function sameNoise(a: NoiseSetting, b: NoiseSetting): boolean {
+	return a.method === b.method && a.strength === b.strength;
+}
+
+/** いまの設定でノイズ軽減した音声があればその URL。なし・作成中・設定が古いなら null */
+export function processedAudioUrl(material: Material): string | null {
+	const { noise, preview } = material;
+	return noise.method !== 'none' && preview && sameNoise(preview.noise, noise) ? preview.url : null;
+}

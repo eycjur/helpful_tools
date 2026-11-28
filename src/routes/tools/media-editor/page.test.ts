@@ -80,13 +80,13 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 		'/m0'
 	);
 
-	// 1つ目の素材に RNNoise を設定して試聴する
+	// 1つ目の素材に RNNoise を設定すると、ノイズ軽減後の音をバックグラウンドで作る
 	const firstCard = screen.getAllByRole('listitem')[0].parentElement!;
 	await fireEvent.change(within(firstCard).getAllByRole('combobox')[0], {
 		target: { value: 'rnnoise' }
 	});
-	await fireEvent.click(within(firstCard).getByRole('button', { name: '試聴' }));
 	await within(firstCard).findByText('ノイズ軽減後');
+	expect(screen.getByText('ノイズ軽減を設定した素材は、軽減後の音で再生します')).toBeTruthy();
 	expect(writeFile).toHaveBeenCalledWith('rnnoise.rnnn', new Uint8Array([9]));
 
 	// キーボードで区間を入れ替え、同じ素材をもう1つ追加してから削除する
