@@ -36,6 +36,7 @@ describe('outputMime', () => {
 		expect(outputMime('image/gif', 'original')).toBe('image/png');
 		expect(outputMime('image/png', 'jpeg')).toBe('image/jpeg');
 		expect(outputMime('image/png', 'webp')).toBe('image/webp');
+		expect(outputMime('image/png', 'avif')).toBe('image/avif');
 	});
 });
 
@@ -52,6 +53,7 @@ describe('fitLongEdge', () => {
 describe('outputName / uniqueNames', () => {
 	it('拡張子を出力形式に合わせ、ZIP内の重複には番号を付ける', () => {
 		expect(outputName('photo.HEIC.png', 'image/jpeg')).toBe('photo.HEIC_compressed.jpg');
+		expect(outputName('a.png', 'image/avif')).toBe('a_compressed.avif');
 		expect(outputName('.png', 'image/webp')).toBe('image_compressed.webp');
 		expect(uniqueNames(['a.jpg', 'a.jpg', 'b', 'b', 'a.jpg'])).toEqual([
 			'a.jpg',

@@ -8,14 +8,28 @@ const ENCODABLE = ['image/jpeg', 'image/png', 'image/webp'];
 const EXTENSIONS: Record<string, string> = {
 	'image/jpeg': 'jpg',
 	'image/png': 'png',
-	'image/webp': 'webp'
+	'image/webp': 'webp',
+	'image/avif': 'avif'
 };
 
 /** 出力するMIMEタイプ。original で Canvas が書き出せない形式（GIF・BMP等）は、透過を保てる PNG にする */
 export function outputMime(inputType: string, format: OutputFormat): string {
 	if (format === 'jpeg') return 'image/jpeg';
 	if (format === 'webp') return 'image/webp';
+	if (format === 'avif') return 'image/avif';
 	return ENCODABLE.includes(inputType) ? inputType : 'image/png';
+}
+
+let avifEncodable: Promise<boolean> | undefined;
+
+/** ブラウザの Canvas が AVIF で書き出せるか（書き出せないと PNG で返る） */
+export function canEncodeAvif(): Promise<boolean> {
+	avifEncodable ??= new Promise<boolean>((resolve) => {
+		const canvas = document.createElement('canvas');
+		canvas.width = canvas.height = 1;
+		canvas.toBlob((blob) => resolve(blob?.type === 'image/avif'), 'image/avif');
+	});
+	return avifEncodable;
 }
 
 /** 縦横比を保ち、長辺が上限以下になる大きさ（拡大はしない） */

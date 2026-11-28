@@ -17,12 +17,19 @@
 
 	const FORMAT_OPTIONS = [
 		{ value: 'mp3', label: 'MP3（最も互換性が高い）' },
-		{ value: 'aac', label: 'AAC / M4A（同じビットレートならMP3より高音質）' }
+		{ value: 'aac', label: 'AAC / M4A（同じビットレートならMP3より高音質）' },
+		{ value: 'opus', label: 'Opus（低ビットレートでも高音質。再生できる機器はMP3より少ない）' }
 	];
 	const SAMPLE_RATE_OPTIONS: { value: number | null; label: string }[] = [
 		{ value: null, label: '元のまま' },
 		...SAMPLE_RATES.map((v) => ({ value: v, label: `${v / 1000} kHz` }))
 	];
+	// Opus は 48 kHz しか使えない
+	const sampleRateOptions = $derived(
+		custom.format === 'opus'
+			? SAMPLE_RATE_OPTIONS.filter((o) => o.value === null || o.value === 48000)
+			: SAMPLE_RATE_OPTIONS
+	);
 </script>
 
 <LevelPicker
@@ -42,6 +49,9 @@
 			<select
 				id="audio-format"
 				bind:value={custom.format}
+				onchange={() => {
+					if (custom.format === 'opus' && custom.sampleRate !== 48000) custom.sampleRate = null;
+				}}
 				class="rounded border border-gray-300 bg-white px-2 py-1 text-sm"
 			>
 				{#each FORMAT_OPTIONS as o (o.value)}
@@ -68,7 +78,7 @@
 				bind:value={custom.sampleRate}
 				class="rounded border border-gray-300 bg-white px-2 py-1 text-sm"
 			>
-				{#each SAMPLE_RATE_OPTIONS as o (o.value)}
+				{#each sampleRateOptions as o (o.value)}
 					<option value={o.value}>{o.label}</option>
 				{/each}
 			</select>

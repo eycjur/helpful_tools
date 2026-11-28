@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { canEncodeAvif } from './image-compress';
 	import LevelPicker from '../LevelPicker.svelte';
 	import {
 		customFrom,
@@ -31,11 +32,25 @@
 		{ value: 0.85, label: '0.85' },
 		{ value: 0.92, label: '0.92（高画質）' }
 	];
-	const FORMAT_OPTIONS: { value: OutputFormat; label: string }[] = [
+	const BASE_FORMAT_OPTIONS: { value: OutputFormat; label: string }[] = [
 		{ value: 'original', label: '元の形式のまま' },
 		{ value: 'jpeg', label: 'JPEG（写真向け・透過は白になる）' },
 		{ value: 'webp', label: 'WebP（JPEGより小さくなりやすい）' }
 	];
+
+	let avifSupported = $state(false);
+	// 出力形式を選べるカスタムを開いたときだけ調べる
+	$effect(() => {
+		if (level === 'custom') canEncodeAvif().then((ok) => (avifSupported = ok));
+	});
+	const FORMAT_OPTIONS = $derived(
+		avifSupported
+			? [
+					...BASE_FORMAT_OPTIONS,
+					{ value: 'avif' as const, label: 'AVIF（WebPよりさらに小さくなりやすい）' }
+				]
+			: BASE_FORMAT_OPTIONS
+	);
 </script>
 
 <LevelPicker levels={LEVELS} bind:level onCustom={(from) => (custom = customFrom(from))} />
@@ -55,7 +70,9 @@
 			</select>
 		</div>
 		<div>
-			<label for="image-quality" class="mb-1 block text-xs text-gray-600">品質（JPEG/WebP）</label>
+			<label for="image-quality" class="mb-1 block text-xs text-gray-600"
+				>品質（JPEG/WebP/AVIF）</label
+			>
 			<select
 				id="image-quality"
 				bind:value={custom.quality}

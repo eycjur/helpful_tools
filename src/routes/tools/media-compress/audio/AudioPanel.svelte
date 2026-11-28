@@ -4,7 +4,8 @@
 	import type { FFmpeg as FFmpegType } from '@ffmpeg/ffmpeg';
 	import { loadFfmpegCore } from '../../_shared/ffmpeg-core';
 	import { formatSize } from '../../_shared/format-size';
-	import { buildArgs, OUTPUT, outputName, parseDuration, parseTime } from './audio-compress';
+	import { parseDuration, parseTime } from '../../_shared/ffmpeg-log';
+	import { buildArgs, OUTPUT, outputName } from './audio-compress';
 	import { customFrom, resolveSettings, type LevelKey } from './levels';
 	import CompressOptions from './CompressOptions.svelte';
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildArgs, isAudioFile, outputName, parseDuration, parseTime } from './audio-compress';
+import { buildArgs, outputName } from './audio-compress';
 import { customFrom, LEVEL_KEYS, LEVELS, resolveSettings } from './levels';
 
 describe('LEVELS / resolveSettings', () => {
@@ -60,22 +60,22 @@ describe('buildArgs', () => {
 	});
 });
 
-describe('FFmpegのログ解析', () => {
-	it('入力の長さと処理済みの位置を秒で読む', () => {
-		expect(
-			parseDuration('  Duration: 01:02:03.50, start: 0.000000, bitrate: 320 kb/s')
-		).toBeCloseTo(3723.5);
-		expect(parseTime('size=  512kB time=00:00:10.25 bitrate= 409.2kbits/s')).toBeCloseTo(10.25);
-		expect(parseDuration('Stream #0:0: Audio: pcm_s16le')).toBeNull();
-		expect(parseTime('time=N/A')).toBeNull();
-	});
-});
-
-describe('isAudioFile / outputName', () => {
-	it('MIMEタイプか拡張子で音声と判定し、出力名は形式に合わせる', () => {
-		expect(isAudioFile({ name: 'a.bin', type: 'audio/x-m4a' })).toBe(true);
-		expect(isAudioFile({ name: 'voice.OPUS', type: '' })).toBe(true);
-		expect(isAudioFile({ name: 'a.mp3', type: 'text/plain' })).toBe(false);
+describe('outputName', () => {
+	it('出力名とOpusの引数は形式に合わせる', () => {
+		expect(outputName('rec.wav', 'opus')).toBe('rec_compressed.opus');
+		const opus = { format: 'opus' as const, bitrateKbps: 64, mono: false, sampleRate: null };
+		expect(buildArgs('in.wav', 'out.opus', opus)).toEqual([
+			'-i',
+			'in.wav',
+			'-vn',
+			'-c:a',
+			'libopus',
+			'-b:a',
+			'64k',
+			'out.opus'
+		]);
+		expect(buildArgs('in.wav', 'out.opus', { ...opus, sampleRate: 48000 })).toContain('48000');
+		expect(() => buildArgs('in.wav', 'out.opus', { ...opus, sampleRate: 44100 })).toThrow();
 		expect(outputName('rec.wav', 'aac')).toBe('rec_compressed.m4a');
 	});
 });

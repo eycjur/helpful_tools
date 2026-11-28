@@ -1,4 +1,4 @@
-const videoExtensions = ['.mp4', '.webm', '.avi', '.mov', '.mkv', '.flv'];
+const videoExtensions = ['.mp4', '.webm', '.avi', '.mov', '.mkv', '.flv', '.m4v', '.3gp', '.ogv'];
 
 export const videoFileAccept = ['video/*', ...videoExtensions].join(',');
 

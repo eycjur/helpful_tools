@@ -121,6 +121,13 @@ export const tools: Tool[] = [
 		category: '画像・メディア'
 	},
 	{
+		nameJa: '音声・動画編集（カット・結合・ノイズ軽減）',
+		name: 'media-editor',
+		description: 'タイムラインで音声・動画をカット・結合し、素材ごとにノイズを軽減して書き出します',
+		icon: 'mdi:movie-edit',
+		category: '画像・メディア'
+	},
+	{
 		nameJa: '画像メタデータ表示・削除',
 		name: 'image-metadata',
 		description: 'EXIF・C2PAメタデータを表示し、AI生成メタデータを検出・削除します',

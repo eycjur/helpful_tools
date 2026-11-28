@@ -8,6 +8,9 @@ describe('mediaKind', () => {
 		expect(mediaKind(file('a.png', 'image/png'))).toBe('image');
 		expect(mediaKind(file('a.mov', ''))).toBe('video');
 		expect(mediaKind(file('a.m4a', 'audio/mp4'))).toBe('audio');
+		expect(mediaKind(file('a.avif', ''))).toBe('image');
+		expect(mediaKind(file('a.svg', 'image/svg+xml'))).toBeNull();
+		expect(mediaKind(file('a.m4v', ''))).toBe('video');
 		expect(mediaKind(file('a.pdf', 'application/pdf'))).toBeNull();
 	});
 });

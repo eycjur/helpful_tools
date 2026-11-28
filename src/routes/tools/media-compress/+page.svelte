@@ -3,15 +3,15 @@
 	import Icon from '@iconify/svelte';
 	import { tick } from 'svelte';
 	import { videoFileAccept } from '../_shared/video-file';
-	import { audioFileAccept } from './audio/audio-compress';
-	import { pickFiles, type MediaKind } from './media-kind';
+	import { audioFileAccept } from '../_shared/audio-file';
+	import { imageFileAccept, pickFiles, type MediaKind } from './media-kind';
 	import { acceptVideoSize } from './video/video-file-size';
 	import ImagePanel from './image/ImagePanel.svelte';
 	import VideoPanel from './video/VideoPanel.svelte';
 	import AudioPanel from './audio/AudioPanel.svelte';
 
 	const tool = tools.find((t) => t.name === 'media-compress');
-	const accept = ['image/*', videoFileAccept, audioFileAccept].join(',');
+	const accept = [imageFileAccept, videoFileAccept, audioFileAccept].join(',');
 	const KIND_LABELS: Record<MediaKind, string> = { image: '画像', video: '動画', audio: '音声' };
 
 	let kind = $state<MediaKind | null>(null);

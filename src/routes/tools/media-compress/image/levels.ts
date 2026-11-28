@@ -3,7 +3,7 @@
  */
 
 /** original は入力と同じ形式（PNG/JPEG/WebP 以外は PNG）で出力する */
-export type OutputFormat = 'original' | 'jpeg' | 'webp';
+export type OutputFormat = 'original' | 'jpeg' | 'webp' | 'avif';
 
 export type ImageCompressSettings = {
 	/** 長辺の上限（px）。null なら縮小しない */

@@ -1,0 +1,127 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { afterEach, expect, it, vi } from 'vitest';
+import Page from './+page.svelte';
+
+const { exportExec, writeFile, mount, terminate } = vi.hoisted(() => ({
+	exportExec: vi.fn(),
+	writeFile: vi.fn(),
+	mount: vi.fn(),
+	terminate: vi.fn()
+}));
+vi.mock('../_shared/ffmpeg-core', () => ({
+	loadFfmpegCore: vi.fn().mockResolvedValue(undefined)
+}));
+vi.mock('./rnnoise-sh.rnnn?url', () => ({ default: '/model.rnnn' }));
+vi.mock('@ffmpeg/ffmpeg', () => ({
+	FFmpeg: class {
+		log: ((e: { message: string }) => void) | null = null;
+		on = (_: string, fn: (e: { message: string }) => void) => (this.log = fn);
+		createDir = vi.fn().mockResolvedValue(true);
+		mount = mount;
+		writeFile = writeFile;
+		deleteFile = vi.fn().mockResolvedValue(true);
+		readFile = vi.fn(async (path: string) =>
+			path.endsWith('.pcm') ? new Uint8Array(320) : new Uint8Array([1, 2, 3])
+		);
+		exec = async (args: string[]) => {
+			// 入力の情報だけを出す実行（-hide_banner -i 入力）には、音声ストリームのログを返す
+			if (args.length === 3) {
+				this.log?.({ message: '  Duration: 00:00:10.00, start: 0.000000' });
+				this.log?.({ message: '  Stream #0:0: Audio: pcm_s16le, 48000 Hz, mono' });
+				return 1;
+			}
+			if (args.includes('s16le') || args.includes('-af')) return 0;
+			return exportExec(args, this.log);
+		};
+		terminate = terminate;
+	}
+}));
+
+afterEach(() => {
+	vi.clearAllMocks();
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+});
+
+function audioFile(name: string) {
+	return new File([new Uint8Array(10)], name, { type: 'audio/wav' });
+}
+
+it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ軽減を試聴して書き出す', async () => {
+	vi.stubGlobal(
+		'URL',
+		class extends URL {
+			static createObjectURL = vi.fn(() => 'blob:media');
+			static revokeObjectURL = vi.fn();
+		}
+	);
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Uint8Array([9]))));
+	// bind:clientWidth が使う ResizeObserver は jsdom にない
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		}
+	);
+	exportExec.mockResolvedValue(0);
+	const { container } = render(Page);
+	await fireEvent.change(container.querySelector('input[type="file"]')!, {
+		target: { files: [audioFile('a.wav'), audioFile('b.wav'), new File(['x'], 'memo.txt')] }
+	});
+	expect(screen.getByText(/1件は対象外にしました/)).toBeTruthy();
+
+	// 読み取れた素材は、そのままシーケンスの末尾に並ぶ
+	await screen.findByRole('button', { name: /区間 2: b\.wav/ });
+	expect(mount).toHaveBeenCalledWith(
+		'WORKERFS',
+		{ files: [expect.objectContaining({ name: 'source.wav' })] },
+		'/m0'
+	);
+
+	// 1つ目の素材に RNNoise を設定して試聴する
+	const firstCard = screen.getAllByRole('listitem')[0].parentElement!;
+	await fireEvent.change(within(firstCard).getAllByRole('combobox')[0], {
+		target: { value: 'rnnoise' }
+	});
+	await fireEvent.click(within(firstCard).getByRole('button', { name: '試聴' }));
+	await within(firstCard).findByText('ノイズ軽減後');
+	expect(writeFile).toHaveBeenCalledWith('rnnoise.rnnn', new Uint8Array([9]));
+
+	// キーボードで区間を入れ替え、同じ素材をもう1つ追加してから削除する
+	await fireEvent.keyDown(screen.getByRole('button', { name: /区間 1: a\.wav/ }), {
+		key: 'ArrowRight',
+		altKey: true
+	});
+	expect(screen.getByRole('button', { name: /区間 1: b\.wav/ })).toBeTruthy();
+	await fireEvent.click(within(firstCard).getByRole('button', { name: 'シーケンスに追加' }));
+	await fireEvent.keyDown(screen.getByRole('button', { name: /区間 3: a\.wav/ }), {
+		key: 'Delete'
+	});
+	expect(screen.queryByRole('button', { name: /区間 3/ })).toBeNull();
+
+	await fireEvent.click(screen.getByRole('button', { name: '書き出す' }));
+	await screen.findByRole('button', { name: 'ダウンロード' });
+	const args = exportExec.mock.calls[0][0] as string[];
+	expect(args).toEqual(
+		expect.arrayContaining(['-i', '/m1/source.wav', '-i', '/m0/source.wav', 'output.wav'])
+	);
+	// RNNoise は a.wav の区間（2番目）にだけかかる
+	expect(args[args.indexOf('-filter_complex') + 1]).toBe(
+		'[0:a:0]anull[a0];[1:a:0]arnndn=m=rnnoise.rnnn:mix=0.85[a1];[a0][a1]concat=n=2:v=0:a=1[aout]'
+	);
+	expect(screen.getByText(/b_edited\.wav/)).toBeTruthy();
+
+	// 失敗したら FFmpeg のログの末尾を添えて知らせ、インスタンスを作り直す
+	exportExec.mockImplementationOnce(async (_args, log) => {
+		log?.({ message: 'Error opening output file' });
+		return 1;
+	});
+	await fireEvent.click(screen.getByRole('button', { name: '書き出す' }));
+	await screen.findByText(/FFmpegのログ: Error opening output file/);
+	expect(terminate).toHaveBeenCalled();
+	await waitFor(() =>
+		expect(screen.getByRole<HTMLButtonElement>('button', { name: '書き出す' }).disabled).toBe(false)
+	);
+});
