@@ -70,6 +70,8 @@
 	let message = $state('');
 	let dragOver = $state(false);
 	let model: Uint8Array | null = null;
+	let player = $state<{ toggle(): void } | undefined>();
+	let playing = $state(false);
 
 	const materialMap = $derived(new Map(materials.map((m) => [m.id, m])));
 	const selectedIndex = $derived(clips.findIndex((c) => c.id === selected));
@@ -540,13 +542,28 @@
 			</section>
 			<section>
 				<h2 class="mb-2 font-medium text-gray-900">プレビュー</h2>
-				<SequencePlayer {kind} {clips} materials={materialMap} bind:playhead />
+				<SequencePlayer
+					bind:this={player}
+					{kind}
+					{clips}
+					materials={materialMap}
+					bind:playhead
+					bind:playing
+				/>
 			</section>
 		</div>
 
 		<section class="mb-4">
 			<div class="mb-2 flex flex-wrap items-center gap-2">
-				<h2 class="mr-auto font-medium text-gray-900">シーケンス</h2>
+				<h2 class="font-medium text-gray-900">シーケンス</h2>
+				<button
+					onclick={() => player?.toggle()}
+					disabled={!clips.length}
+					aria-label={playing ? '一時停止' : '再生'}
+					class="mr-auto rounded-full bg-blue-600 p-1.5 text-white hover:bg-blue-700 disabled:opacity-40"
+				>
+					<Icon icon={playing ? 'mdi:pause' : 'mdi:play'} class="h-4 w-4" />
+				</button>
 				<button
 					onclick={split}
 					disabled={isExporting || !canSplit}

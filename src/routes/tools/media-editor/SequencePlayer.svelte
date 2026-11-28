@@ -9,16 +9,18 @@
 		kind,
 		clips,
 		materials,
-		playhead = $bindable()
+		playhead = $bindable(),
+		playing = $bindable(false)
 	}: {
 		kind: MediaKind;
 		clips: Clip[];
 		materials: Map<number, Material>;
 		playhead: number;
+		/** 再生中か（シーケンスの再生ボタンの表示に使う） */
+		playing?: boolean;
 	} = $props();
 
 	let media = $state<HTMLMediaElement | undefined>();
-	let playing = $state(false);
 	let index = -1;
 	/** 読み込み・シークの呼び出しが重なったとき、古いものを捨てるための番号 */
 	let token = 0;
@@ -141,6 +143,12 @@
 		}
 	}
 
+	/** 再生と一時停止を切り替える（シーケンスの再生ボタンからも呼ぶ） */
+	export function toggle() {
+		if (playing) stop();
+		else void play();
+	}
+
 	onDestroy(() => clearInterval(timer));
 </script>
 
@@ -153,7 +161,7 @@
 	{/if}
 	<div class="flex items-center gap-3">
 		<button
-			onclick={() => (playing ? stop() : play())}
+			onclick={toggle}
 			disabled={!clips.length}
 			aria-label={playing ? '一時停止' : 'シーケンスを再生'}
 			class="rounded-full bg-blue-600 p-2 text-white hover:bg-blue-700 disabled:opacity-40"

@@ -101,6 +101,17 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 	});
 	expect(screen.queryByRole('button', { name: /区間 3/ })).toBeNull();
 
+	// シーケンスの再生ボタンとプレビューの再生ボタンは同じ再生状態を切り替える
+	const play = vi
+		.spyOn(HTMLMediaElement.prototype, 'play')
+		.mockImplementation(() => Promise.resolve());
+	vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+	await fireEvent.click(screen.getByRole('button', { name: '再生' }));
+	await waitFor(() => expect(play).toHaveBeenCalled());
+	expect(screen.getAllByRole('button', { name: '一時停止' })).toHaveLength(2);
+	await fireEvent.click(screen.getAllByRole('button', { name: '一時停止' })[1]);
+	expect(screen.getByRole('button', { name: '再生' })).toBeTruthy();
+
 	await fireEvent.click(screen.getByRole('button', { name: '書き出す' }));
 	await screen.findByRole('button', { name: 'ダウンロード' });
 	const args = exportExec.mock.calls[0][0] as string[];
