@@ -296,11 +296,6 @@
 				{/if}
 			{/if}
 		</div>
-		{#if hasAudio}
-			<p class="mt-1 text-xs text-gray-600">
-				{level === 'custom' ? '詳細で個別に設定しています' : PROCESSING_LEVELS[level].note}
-			</p>
-		{/if}
 
 		<!-- 個々の設定は折りたたみの中に置く -->
 		<details class="mt-1 text-sm">
@@ -363,7 +358,7 @@
 							onchange={(e) => onAudio({ gate: (e.currentTarget as HTMLInputElement).checked })}
 							{disabled}
 						/>
-						<span class="text-gray-700">合間の雑音を消す</span>
+						<span class="text-gray-700">合間の雑音除去</span>
 					</label>
 				{/if}
 				{#if hasVideo}
@@ -389,11 +384,6 @@
 						/>
 						<span class="text-gray-700">左右反転</span>
 					</label>
-				{/if}
-				{#if material.audio.noise.method !== 'none'}
-					<p class="w-full text-xs text-gray-600">
-						{NOISE_METHODS[material.audio.noise.method].note}
-					</p>
 				{/if}
 			</div>
 		</details>
