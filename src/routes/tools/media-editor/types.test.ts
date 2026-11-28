@@ -38,7 +38,7 @@ describe('処理後の音と音量のグラフ', () => {
 		expect(displayLevels(makeMaterial({ levels: original, preview }))).toBe(processed);
 		expect(
 			displayLevels(
-				makeMaterial({ levels: original, preview, audio: { ...RNNOISE_AUDIO, gain: 3 } })
+				makeMaterial({ levels: original, preview, audio: { ...RNNOISE_AUDIO, gain: 4 } })
 			)
 		).toBe(original);
 		expect(

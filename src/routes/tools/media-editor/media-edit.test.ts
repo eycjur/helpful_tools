@@ -264,15 +264,15 @@ describe('audioFilter', () => {
 		expect(
 			audioFilter(audio({ noise: { method: 'fft', strength: 'low' }, gain: 2, highpass: true }))
 		).toBe('highpass=f=80,afftdn=nr=6:nf=-50:tn=1,volume=2');
-		expect(audioFilter(audio({ gain: 10 }))).toBe('volume=10');
-		expect(() => audioFilter(audio({ gain: 20 }))).toThrow('無効な音量');
+		expect(audioFilter(audio({ gain: 16 }))).toBe('volume=16');
+		expect(() => audioFilter(audio({ gain: 3 }))).toThrow('無効な音量');
 		const args = buildEditArgs(
-			[segment('a.wav', audioProbe, 0, 10, none, 3), segment('b.wav', audioProbe)],
+			[segment('a.wav', audioProbe, 0, 10, none, 4), segment('b.wav', audioProbe)],
 			{ kind: 'audio', format: 'mp3' },
 			'o.mp3'
 		);
 		expect(args[args.indexOf('-filter_complex') + 1]).toBe(
-			'[0:a:0]volume=3[a0];[1:a:0]anull[a1];[a0][a1]concat=n=2:v=0:a=1[aout]'
+			'[0:a:0]volume=4[a0];[1:a:0]anull[a1];[a0][a1]concat=n=2:v=0:a=1[aout]'
 		);
 	});
 });
