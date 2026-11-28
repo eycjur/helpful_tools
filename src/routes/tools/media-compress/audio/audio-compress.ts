@@ -5,8 +5,7 @@ import { BITRATES, SAMPLE_RATES, type AudioCompressSettings, type AudioFormat } 
 
 export const OUTPUT: Record<AudioFormat, { ext: string; mime: string; codec: string }> = {
 	mp3: { ext: 'mp3', mime: 'audio/mpeg', codec: 'libmp3lame' },
-	aac: { ext: 'm4a', mime: 'audio/mp4', codec: 'aac' },
-	opus: { ext: 'opus', mime: 'audio/ogg', codec: 'libopus' }
+	aac: { ext: 'm4a', mime: 'audio/mp4', codec: 'aac' }
 };
 
 /** FFmpeg の引数。値は選択肢の中のものだけを受け付ける（任意の文字列を引数に入れない） */
@@ -20,9 +19,6 @@ export function buildArgs(
 	if (!BITRATES.includes(bitrateKbps)) throw new Error('無効なビットレートです');
 	if (sampleRate !== null && !SAMPLE_RATES.includes(sampleRate))
 		throw new Error('無効なサンプルレートです');
-	// libopus が受け付けるのは 8/12/16/24/48 kHz。選択肢のうち使えるのは 48 kHz だけ
-	if (format === 'opus' && sampleRate !== null && sampleRate !== 48000)
-		throw new Error('Opusのサンプルレートは48 kHzか「元のまま」だけ指定できます');
 	// -vn: カバー画像などの映像は含めない
 	const args = ['-i', input, '-vn', '-c:a', OUTPUT[format].codec, '-b:a', `${bitrateKbps}k`];
 	if (mono) args.push('-ac', '1');

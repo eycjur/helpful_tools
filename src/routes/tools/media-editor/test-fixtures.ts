@@ -40,5 +40,16 @@ export function makeMaterial(overrides: Partial<Material> = {}): Material {
 }
 
 export function makeClip(overrides: Partial<Clip> = {}): Clip {
-	return { id: 1, materialId: 1, start: 0, end: 4, fadeIn: 0, fadeOut: 0, ...overrides };
+	return {
+		id: 1,
+		materialId: 1,
+		track: 'audio1',
+		at: 0,
+		start: 0,
+		end: 4,
+		fadeIn: 0,
+		fadeOut: 0,
+		link: null,
+		...overrides
+	};
 }

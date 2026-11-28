@@ -32,6 +32,11 @@ vi.mock('@ffmpeg/ffmpeg', () => ({
 			// 入力の情報だけを出す実行（-hide_banner -i 入力）には、音声ストリームのログを返す
 			if (args.length === 3) {
 				this.log?.({ message: '  Duration: 00:00:10.00, start: 0.000000' });
+				// 動画（.mp4）には映像のストリームも返す
+				if (args[2].endsWith('.mp4'))
+					this.log?.({
+						message: '  Stream #0:0: Video: h264 (High), yuv420p, 320x240, 30 fps'
+					});
 				this.log?.({ message: '  Stream #0:0: Audio: pcm_s16le, 48000 Hz, mono' });
 				return 1;
 			}
@@ -85,8 +90,9 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 	});
 	expect(screen.getByText(/1件は対象外にしました/)).toBeTruthy();
 
-	// 読み取れた素材は、そのままシーケンスの末尾に並ぶ
-	await screen.findByRole('button', { name: /区間 2: b\.wav/ });
+	// 読み取れた素材は、音声1の末尾に並ぶ
+	await screen.findByRole('button', { name: /音声1の区間: b\.wav 0:10\.0〜0:20\.0/ });
+	expect(screen.getByRole('button', { name: /音声1の区間: a\.wav 0:00\.0〜0:10\.0/ })).toBeTruthy();
 	expect(mount).toHaveBeenCalledWith(
 		'WORKERFS',
 		{ files: [expect.objectContaining({ name: 'source.wav' })] },
@@ -99,7 +105,6 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 		target: { value: 'medium' }
 	});
 	await within(firstCard).findByText('処理済み', {}, { timeout: 3000 });
-	expect(screen.getByText('ノイズ軽減・音量を設定した素材は、処理後の音で再生します')).toBeTruthy();
 	expect(writeFile).toHaveBeenCalledWith('rnnoise.rnnn', new Uint8Array([9]));
 	expect(within(firstCard).getByText('処理済み')).toBeTruthy();
 
@@ -115,17 +120,29 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 		target: { value: 'off' }
 	});
 
-	// キーボードで区間を入れ替え、同じ素材をもう1つ追加してから削除する
-	await fireEvent.keyDown(screen.getByRole('button', { name: /区間 1: a\.wav/ }), {
-		key: 'ArrowRight',
-		altKey: true
-	});
-	expect(screen.getByRole('button', { name: /区間 1: b\.wav/ })).toBeTruthy();
+	// 区間を選んで Alt+Shift+→ で1秒後ろへ動かし、できた間を選んで Delete で詰める
+	HTMLElement.prototype.setPointerCapture = vi.fn();
+	const b = screen.getByRole('button', { name: /音声1の区間: b\.wav/ });
+	await fireEvent.pointerDown(b, { button: 0 });
+	await fireEvent.pointerUp(b);
+	await fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true, shiftKey: true });
+	expect(screen.getByRole('button', { name: /b\.wav 0:11\.0〜0:21\.0/ })).toBeTruthy();
+	// jsdom では位置が 0 なので、クリックした時刻は clientX ÷ 1秒あたりの px（全体 21 秒）
+	const pxPerSec = 100 / (21 * 1.1);
+	const audioRow = container.querySelector('[data-track="audio1"]')!;
+	await fireEvent.pointerDown(audioRow, { button: 0, clientX: 10.5 * pxPerSec });
+	await fireEvent.pointerUp(audioRow);
+	expect(screen.getByText('間を選択')).toBeTruthy();
+	await fireEvent.keyDown(window, { key: 'Delete' });
+	expect(screen.getByRole('button', { name: /b\.wav 0:10\.0〜0:20\.0/ })).toBeTruthy();
+
+	// 同じ素材をもう1つ追加してから削除する
 	await fireEvent.click(within(firstCard).getByRole('button', { name: '追加' }));
-	await fireEvent.keyDown(screen.getByRole('button', { name: /区間 3: a\.wav/ }), {
-		key: 'Delete'
-	});
-	expect(screen.queryByRole('button', { name: /区間 3/ })).toBeNull();
+	const added = screen.getByRole('button', { name: /a\.wav 0:20\.0〜0:30\.0/ });
+	await fireEvent.pointerDown(added, { button: 0 });
+	await fireEvent.pointerUp(added);
+	await fireEvent.keyDown(window, { key: 'Delete' });
+	expect(screen.queryByRole('button', { name: /0:20\.0〜0:30\.0/ })).toBeNull();
 
 	// シーケンスの再生ボタンとプレビューの再生ボタンは同じ再生状態を切り替える
 	const play = vi
@@ -142,13 +159,15 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 	await screen.findByRole('button', { name: 'ダウンロード' });
 	const args = exportExec.mock.calls[0][0] as string[];
 	expect(args).toEqual(
-		expect.arrayContaining(['-i', '/m1/source.wav', '-i', '/m0/source.wav', 'output.wav'])
+		expect.arrayContaining(['-i', '/m0/source.wav', '-i', '/m1/source.wav', 'output.wav'])
 	);
-	// RNNoise は a.wav の区間（2番目）にだけかかる
+	// RNNoise は a.wav にだけかかり、b.wav は 10 秒の位置へずらして重ねる
+	const stereo = 'aformat=sample_rates=48000:channel_layouts=stereo';
 	expect(args[args.indexOf('-filter_complex') + 1]).toBe(
-		'[0:a:0]anull[a0];[1:a:0]arnndn=m=rnnoise.rnnn:mix=0.85[a1];[a0][a1]concat=n=2:v=0:a=1[aout]'
+		`[0:a:0]arnndn=m=rnnoise.rnnn:mix=0.85,${stereo}[a0];[1:a:0]${stereo},adelay=10000:all=1[a1];` +
+			'[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]'
 	);
-	expect(screen.getByText(/b_edited\.wav/)).toBeTruthy();
+	expect(screen.getByText(/a_edited\.wav/)).toBeTruthy();
 
 	// 失敗したら FFmpeg のログの末尾を添えて知らせ、インスタンスを作り直す
 	exportExec.mockImplementationOnce(async (_args, log) => {
@@ -183,19 +202,20 @@ it('無音カットで区間を追加し、元に戻す・やり直し・キー�
 	await fireEvent.change(container.querySelector('input[type="file"]')!, {
 		target: { files: [audioFile('talk.wav')] }
 	});
-	await screen.findByRole('button', { name: /区間 1: talk\.wav/ });
+	await screen.findByRole('button', { name: /音声1の区間: talk\.wav 0:00\.0〜0:10\.0/ });
+	const clipButtons = () => screen.getAllByRole('button', { name: /^音声1の区間/ });
 
-	// 無音（2〜4 秒、7 秒以降）を除いた 2 区間を末尾に足す
+	// 無音（2〜4 秒、7 秒以降）を除いた 2 区間を、音声1の末尾（10 秒）から詰めて足す
 	await fireEvent.click(screen.getByRole('button', { name: '無音カット' }));
 	await screen.findByText('talk.wav を無音で分けて、2個の区間を追加しました');
-	expect(screen.getByRole('button', { name: /区間 2: talk\.wav 0:00\.0〜0:02\.2/ })).toBeTruthy();
-	expect(screen.getByRole('button', { name: /区間 3: talk\.wav 0:03\.9〜0:07\.2/ })).toBeTruthy();
+	expect(clipButtons()).toHaveLength(3);
+	expect(screen.getByRole('button', { name: /talk\.wav 0:10\.0〜0:12\.\d/ })).toBeTruthy();
 
 	// 元に戻す・やり直し
 	await fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
-	expect(screen.queryByRole('button', { name: /区間 2/ })).toBeNull();
+	expect(clipButtons()).toHaveLength(1);
 	await fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true });
-	expect(screen.getByRole('button', { name: /区間 3/ })).toBeTruthy();
+	expect(clipButtons()).toHaveLength(3);
 
 	// 区間を選び、Ctrl+D で複製、フェードを設定、Delete で選択中を消す
 	// 区間を選ぶ前から操作欄は同じ場所にあり、選ぶまでは使えない
@@ -203,29 +223,29 @@ it('無音カットで区間を追加し、元に戻す・やり直し・キー�
 	expect((screen.getByLabelText('フェードイン') as HTMLSelectElement).disabled).toBe(true);
 	// jsdom にはポインタのキャプチャがない
 	HTMLElement.prototype.setPointerCapture = vi.fn();
-	const first = screen.getByRole('button', { name: /区間 1:/ });
+	const first = screen.getByRole('button', { name: /talk\.wav 0:00\.0〜0:10\.0/ });
 	await fireEvent.pointerDown(first, { button: 0 });
 	await fireEvent.pointerUp(first);
 	await fireEvent.keyDown(window, { key: 'd', ctrlKey: true });
-	expect(screen.getAllByRole('button', { name: /^区間 \d/ })).toHaveLength(4);
+	expect(clipButtons()).toHaveLength(4);
 	await fireEvent.change(screen.getByLabelText('フェードイン'), { target: { value: '1' } });
 	expect((screen.getByLabelText('フェードイン') as HTMLSelectElement).value).toBe('1');
-	await fireEvent.keyDown(screen.getByRole('button', { name: /区間 1:/ }), { key: 'Delete' });
-	expect(screen.getAllByRole('button', { name: /^区間 \d/ })).toHaveLength(3);
+	await fireEvent.keyDown(window, { key: 'Delete' });
+	expect(clipButtons()).toHaveLength(3);
 
 	// ←/→ で再生位置を動かす（Shift で 1 秒）
 	await fireEvent.keyDown(window, { key: 'ArrowRight', shiftKey: true });
 	await fireEvent.keyDown(window, { key: 'ArrowRight' });
 	expect(screen.getByText(/再生位置 0:01\.1/)).toBeTruthy();
 
-	// 全体の音量を揃えると、結合した後に1回だけ loudnorm をかけて書き出す
+	// 全体の音量を揃えると、重ねた後に1回だけ loudnorm をかけて書き出す
 	exportExec.mockResolvedValue(0);
 	await fireEvent.click(screen.getByLabelText('全体の音量を揃える'));
 	await fireEvent.click(screen.getByRole('button', { name: '書き出す' }));
 	await screen.findByRole('button', { name: 'ダウンロード' });
 	const args = exportExec.mock.calls.at(-1)![0] as string[];
 	expect(args[args.indexOf('-filter_complex') + 1]).toMatch(
-		/concat=n=3:v=0:a=1,loudnorm=I=-16:TP=-1\.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo\[aout\]$/
+		/amix=inputs=3:duration=longest:normalize=0,loudnorm=I=-16:TP=-1\.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo\[aout\]$/
 	);
 });
 
@@ -249,7 +269,7 @@ it('詳細を続けて変えたときは最後の設定だけで作り、段階�
 	await fireEvent.change(container.querySelector('input[type="file"]')!, {
 		target: { files: [audioFile('a.wav')] }
 	});
-	await screen.findByRole('button', { name: /区間 1: a\.wav/ });
+	await screen.findByRole('button', { name: /音声1の区間: a\.wav/ });
 	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Uint8Array([9]))));
 
 	// 詳細の選択肢を続けて変えたときは、最後の変更から少し待って1回だけ作る
@@ -273,4 +293,55 @@ it('詳細を続けて変えたときは最後の設定だけで作り、段階�
 	await fireEvent.change(screen.getByLabelText('音量'), { target: { value: '4' } });
 	await new Promise((resolve) => setTimeout(resolve, 1000));
 	expect(previewExec).toHaveBeenCalledTimes(2);
+});
+
+it('動画は映像と音声1に結んで置き、音だけを消して別の音声を当てて書き出せる', async () => {
+	vi.stubGlobal(
+		'URL',
+		class extends URL {
+			static createObjectURL = vi.fn(() => 'blob:media');
+			static revokeObjectURL = vi.fn();
+		}
+	);
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		}
+	);
+	HTMLElement.prototype.setPointerCapture = vi.fn();
+	exportExec.mockResolvedValue(0);
+	const { container } = render(Page);
+	const input = container.querySelector('input[type="file"]')!;
+	await fireEvent.change(input, {
+		target: { files: [new File([new Uint8Array(10)], 'clip.mp4', { type: 'video/mp4' })] }
+	});
+	await screen.findByRole('button', { name: /^映像の区間: clip\.mp4 0:00\.0〜0:10\.0/ });
+	const sound = screen.getByRole('button', { name: /^音声1の区間: clip\.mp4/ });
+
+	// 音だけを選んで消すと、映像は残る
+	await fireEvent.pointerDown(sound, { button: 0 });
+	await fireEvent.pointerUp(sound);
+	await fireEvent.keyDown(window, { key: 'Delete' });
+	expect(screen.queryByRole('button', { name: /^音声1の区間: clip\.mp4/ })).toBeNull();
+	expect(screen.getByRole('button', { name: /^映像の区間: clip\.mp4/ })).toBeTruthy();
+
+	// 別の音声を足すと、空いた音声1に置かれ、音声と動画を混ぜて書き出せる
+	await fireEvent.change(input, { target: { files: [audioFile('voice.wav')] } });
+	await screen.findByRole('button', { name: /^音声1の区間: voice\.wav 0:00\.0〜0:10\.0/ });
+	await fireEvent.click(screen.getByRole('button', { name: '書き出す' }));
+	await screen.findByRole('button', { name: 'ダウンロード' });
+	const args = exportExec.mock.calls.at(-1)![0] as string[];
+	// 映像は1本・先頭からなのでコピーし、音声は voice.wav だけ
+	expect(args).toEqual(
+		expect.arrayContaining(['-i', '/m0/source.mp4', '-map', '0:v:0', '-c:v', 'copy'])
+	);
+	expect(args.filter((a) => /^\/m\d+\/source\./.test(a))).toEqual([
+		'/m0/source.mp4',
+		expect.stringMatching(/^\/m\d+\/source\.wav$/)
+	]);
+	expect(args.at(-1)).toBe('output.mp4');
+	expect(screen.getByText(/映像は元のまま/)).toBeTruthy();
 });

@@ -27,24 +27,25 @@
 		VIDEO_OUTPUT,
 		type AudioFormat,
 		type AudioSetting,
-		type MediaKind,
 		type Segment,
 		type VideoFormat,
 		type VideoSetting
 	} from './media-edit';
 	import {
+		closeGap,
 		duplicateClips,
-		insertMaterial,
-		insertRanges,
-		locate,
 		MIN_CLIP_LENGTH,
-		moveClip,
-		removeClips,
+		moveClips,
+		placeMaterial,
+		removeSelection,
 		setFade,
 		splitAt,
 		totalLength,
 		trimClip,
-		type Clip
+		withGroups,
+		type Clip,
+		type Gap,
+		type TrackId
 	} from './sequence';
 	import { computeLevels, waveformArgs, waveformChannels } from './waveform';
 	import { needsProcessing, sameAudio, type Material } from './types';
@@ -56,7 +57,13 @@
 	const accept = [videoFileAccept, audioFileAccept].join(',');
 	const TOTAL_SIZE_WARNING = 2 * 1024 * 1024 * 1024; // 2GB
 
-	type Result = { blob: Blob; url: string; name: string; reencodedVideo: boolean };
+	type Result = {
+		blob: Blob;
+		url: string;
+		name: string;
+		isVideo: boolean;
+		reencodedVideo: boolean;
+	};
 
 	const lifecycle = new AbortController();
 	/** 素材の情報・音量のグラフ・試聴用の音声を作る。書き出しとは別のインスタンスで、編集を止めない */
@@ -65,12 +72,13 @@
 
 	let isLoading = $state(true);
 	let loadError = $state('');
-	let kind = $state<MediaKind | null>(null);
 	let materials = $state<Material[]>([]);
 	let clips = $state<Clip[]>([]);
 	let playhead = $state(0);
 	/** 選択中の区間の id（複数選べる） */
 	let selected = $state<number[]>([]);
+	/** 選択中の間（Delete で詰める） */
+	let selectedGap = $state<Gap | null>(null);
 	/** 元に戻す・やり直しの履歴（シーケンスの区間の並び） */
 	let undoStack = $state<Clip[][]>([]);
 	let redoStack = $state<Clip[][]>([]);
@@ -104,14 +112,16 @@
 	/** 無音を検出中の素材があるか（終わるとシーケンスが変わるため、その間は書き出さない） */
 	const detecting = $derived(materials.some((m) => m.detecting));
 	const total = $derived(totalLength(clips));
+	/** 映像トラックに区間があれば動画として、なければ音声として書き出す */
+	const hasVideo = $derived(clips.some((c) => c.track === 'video'));
+	/** 再生位置で分けられる区間があるか（選んでいればその区間、なければすべて） */
 	const canSplit = $derived.by(() => {
-		const found = locate(clips, playhead);
-		if (!found) return false;
-		const clip = clips[found.index];
-		return (
-			found.sourceTime - clip.start >= MIN_CLIP_LENGTH &&
-			clip.end - found.sourceTime >= MIN_CLIP_LENGTH
-		);
+		const targets = selected.length ? new Set(withGroups(clips, selected)) : null;
+		return clips.some((c) => {
+			if (targets && !targets.has(c.id)) return false;
+			const at = c.start + (playhead - c.at);
+			return at - c.start >= MIN_CLIP_LENGTH && c.end - at >= MIN_CLIP_LENGTH;
+		});
 	});
 
 	onMount(() => {
@@ -148,10 +158,8 @@
 		return materials.find((m) => m.id === id);
 	}
 
-	function fileKind(file: File): MediaKind | null {
-		if (isVideoFile(file)) return 'video';
-		if (isAudioFile(file)) return 'audio';
-		return null;
+	function isMediaFile(file: File): boolean {
+		return isVideoFile(file) || isAudioFile(file);
 	}
 
 	/**
@@ -173,12 +181,11 @@
 
 	function addFiles(list: FileList | File[]) {
 		const files = Array.from(list);
-		const target = kind ?? files.map(fileKind).find((k) => k !== null) ?? null;
-		if (!target) {
+		const picked = files.filter(isMediaFile);
+		if (!picked.length) {
 			message = '音声または動画のファイルを選択してください';
 			return;
 		}
-		const picked = files.filter((f) => fileKind(f) === target);
 		const size = [...materials.map((m) => m.file), ...picked].reduce((s, f) => s + f.size, 0);
 		if (
 			size >= TOTAL_SIZE_WARNING &&
@@ -188,14 +195,7 @@
 		)
 			return;
 		const skipped = files.length - picked.length;
-		message = skipped
-			? `${skipped}件は対象外にしました（${target === 'video' ? '動画' : '音声'}以外のファイル。音声と動画は混ぜられません）`
-			: '';
-		if (!materials.length) {
-			kind = target;
-			if (target === 'video') videoFormat = defaultFormat('video', picked[0].name);
-			else audioFormat = defaultFormat('audio', picked[0].name);
-		}
+		message = skipped ? `${skipped}件は対象外にしました（音声・動画以外のファイル）` : '';
 		const added = picked.map(
 			(file): Material => ({
 				id: nextId++,
@@ -216,11 +216,11 @@
 		// 書き出し用の FFmpeg も先に読み込み、初回の書き出しで待たないようにする
 		void exporter.preload().catch(() => {});
 		// 先に全素材の情報を読み（読めたものからシーケンスの末尾に並べる）、その後で音量のグラフを作る
-		for (const m of added) void probeMaterial(m.id, target);
+		for (const m of added) void probeMaterial(m.id);
 		for (const m of added) void makeWaveform(m.id);
 	}
 
-	async function probeMaterial(id: number, target: MediaKind) {
+	async function probeMaterial(id: number) {
 		const log: string[] = [];
 		try {
 			const probe = await background.run(async (ctx) => {
@@ -235,11 +235,19 @@
 			const m = live(id);
 			if (!m || !probe) return;
 			if (probe.duration === null || probe.duration <= 0) m.error = '長さを読み取れませんでした';
-			else if (target === 'video' && probe.videoCodec === null) m.error = '映像が含まれていません';
-			else if (target === 'audio' && !probe.hasAudio) m.error = '音声が含まれていません';
+			else if (probe.videoCodec === null && !probe.hasAudio)
+				m.error = '映像も音声も含まれていません';
 			m.probe = probe;
-			if (!m.error && probe.duration !== null)
-				editClips(insertMaterial(clips, clips.length, id, probe.duration, nextId++));
+			if (m.error || probe.duration === null) return;
+			// 最初の動画・音声の拡張子に合わせて、出力形式の初期値を選ぶ
+			if (probe.videoCodec !== null && !materials.some((x) => x !== m && x.probe?.videoCodec))
+				videoFormat = defaultFormat('video', m.file.name);
+			if (
+				probe.videoCodec === null &&
+				!materials.some((x) => x !== m && x.probe && !x.probe.videoCodec)
+			)
+				audioFormat = defaultFormat('audio', m.file.name);
+			addToSequence(id);
 		} catch (err) {
 			const m = live(id);
 			if (m && !lifecycle.signal.aborted)
@@ -376,7 +384,7 @@
 				message = `${m.file.name} には、無音でない部分が見つかりませんでした`;
 				return;
 			}
-			editClips(insertRanges(clips, clips.length, id, ranges, () => nextId++));
+			editClips(placeMaterial(clips, id, ranges, kindsOf(m), () => nextId++));
 			message = `${m.file.name} を無音で分けて、${ranges.length}個の区間を追加しました`;
 		} catch (err) {
 			if (!lifecycle.signal.aborted) message = err instanceof Error ? err.message : String(err);
@@ -398,16 +406,29 @@
 		undoStack = withoutMaterial(undoStack, id, next);
 		redoStack = withoutMaterial(redoStack, id, next);
 		restore(next);
-		if (!materials.length) kind = null;
 		playhead = Math.min(playhead, totalLength(clips));
 		revokeResult();
 	}
 
-	function addToSequence(id: number, index = clips.length) {
+	/** 素材の中身（映像・音声があるか）。区間をどのトラックに置くかを決める */
+	function kindsOf(m: Material): { video: boolean; audio: boolean } {
+		return { video: m.probe?.videoCodec != null, audio: m.probe?.hasAudio ?? false };
+	}
+
+	/** 素材全体を置く。at・track を指定しなければ末尾に置く（動画は映像と音声1、音声は音声1） */
+	function addToSequence(id: number, at?: number, track?: TrackId) {
 		const m = live(id);
 		const duration = m?.probe?.duration;
 		if (!m || m.error || !duration || isExporting) return;
-		editClips(insertMaterial(clips, index, id, duration, nextId++));
+		editClips(
+			placeMaterial(
+				clips,
+				id,
+				[{ start: 0, end: duration }],
+				{ ...kindsOf(m), at, track },
+				() => nextId++
+			)
+		);
 	}
 
 	/** シーケンスを変え、元に戻せるよう履歴に積む。key が直前と同じなら1つの操作としてまとめる */
@@ -420,6 +441,7 @@
 		lastEditKey = key;
 		clips = next;
 		selected = selected.filter((id) => next.some((c) => c.id === id));
+		selectedGap = null;
 		playhead = Math.min(playhead, totalLength(next));
 		revokeResult();
 	}
@@ -437,6 +459,7 @@
 	function restore(list: Clip[]) {
 		clips = list;
 		lastEditKey = null;
+		selectedGap = null;
 		selected = selected.filter((id) => list.some((c) => c.id === id));
 		playhead = Math.min(playhead, totalLength(list));
 		revokeResult();
@@ -458,17 +481,28 @@
 		restore(next);
 	}
 
+	/** 再生位置で分ける。区間を選んでいればその区間（と結んだ区間）だけ、なければすべてのトラック */
 	function split() {
-		editClips(splitAt(clips, playhead, nextId++));
+		editClips(splitAt(clips, playhead, selected.length ? selected : null, () => nextId++));
 	}
 
-	/** 選択中の区間を消す。index を渡したら、その区間（選択に含まれていれば選択中すべて）を消す */
-	function removeSelected(index?: number) {
-		const target = index === undefined ? undefined : clips[index]?.id;
-		const ids = target === undefined || selected.includes(target) ? selected : [target];
-		if (!ids.length) return;
-		editClips(removeClips(clips, ids));
+	/** 選択中の区間を消す（映像を消すと結んだ音も消え、音だけを選べば音だけ消える）。間を選んでいれば詰める */
+	function removeSelected() {
+		if (selectedGap) {
+			const next = closeGap(clips, selectedGap);
+			if (next) editClips(next);
+			else message = 'ほかのトラックの区間と重なるため、この間は詰められません';
+			return;
+		}
+		if (!selected.length) return;
+		editClips(removeSelection(clips, selected));
 		selected = [];
+	}
+
+	function move(ids: number[], delta: number, toTrack: TrackId | null) {
+		const next = moveClips(clips, ids, delta, toTrack);
+		if (next) editClips(next);
+		else message = 'ほかの区間と重なるため、その位置には動かせません';
 	}
 
 	function duplicateSelected() {
@@ -476,9 +510,10 @@
 		editClips(duplicateClips(clips, selected, () => nextId++));
 	}
 
-	function trim(index: number, edge: 'start' | 'end', value: number, key: string) {
-		const duration = materialMap.get(clips[index]?.materialId)?.probe?.duration;
-		if (duration) editClips(trimClip(clips, index, edge, value, duration), key);
+	function trim(id: number, edge: 'start' | 'end', value: number, key: string) {
+		const clip = clips.find((c) => c.id === id);
+		const duration = clip && materialMap.get(clip.materialId)?.probe?.duration;
+		if (duration) editClips(trimClip(clips, id, edge, value, duration), key);
 	}
 
 	function clearAll() {
@@ -492,9 +527,9 @@
 		clips = [];
 		undoStack = [];
 		redoStack = [];
-		kind = null;
 		playhead = 0;
 		selected = [];
+		selectedGap = null;
 		message = '';
 		errorMessage = '';
 		revokeResult();
@@ -506,8 +541,7 @@
 	}
 
 	async function exportSequence() {
-		const currentKind = kind;
-		if (!currentKind || !clips.length || isExporting) return;
+		if (!clips.length || isExporting) return;
 		// File は $state.snapshot で複製できないため、必要な値だけを取り出す
 		const parts = clips.flatMap((clip) => {
 			const m = materialMap.get(clip.materialId);
@@ -523,12 +557,13 @@
 					]
 				: [];
 		});
-		const format = currentKind === 'video' ? videoFormat : audioFormat;
-		const plan =
-			currentKind === 'video'
-				? { kind: 'video' as const, format: videoFormat, normalize }
-				: { kind: 'audio' as const, format: audioFormat, normalize };
-		const firstName = parts[0]?.file.name ?? 'media';
+		const asVideo = parts.some((p) => p.clip.track === 'video');
+		const format = asVideo ? videoFormat : audioFormat;
+		const plan = asVideo
+			? { kind: 'video' as const, format: videoFormat, normalize }
+			: { kind: 'audio' as const, format: audioFormat, normalize };
+		// 書き出す名前は、最初に始まる区間の素材から
+		const firstName = [...parts].sort((a, b) => a.clip.at - b.clip.at)[0]?.file.name ?? 'media';
 		isExporting = true;
 		progress = 0;
 		errorMessage = '';
@@ -536,10 +571,12 @@
 		const recent: string[] = [];
 		try {
 			const done = await exporter.run(async (ctx) => {
-				const segments: Segment[] = [];
+				const video: Segment[] = [];
+				const audio: Segment[] = [];
 				for (const p of parts)
-					segments.push({
+					(p.clip.track === 'video' ? video : audio).push({
 						input: await ctx.mount(p.clip.materialId, p.file),
+						at: p.clip.at,
 						start: p.clip.start,
 						end: p.clip.end,
 						probe: p.probe,
@@ -549,10 +586,10 @@
 						fadeOut: p.clip.fadeOut
 					});
 				const output = `output.${format}`;
-				const args = buildEditArgs(segments, plan, output);
+				const args = buildEditArgs(video, audio, plan, output);
 				await prepareNoise(
 					ctx,
-					parts.map((p) => p.audio)
+					parts.filter((p) => p.clip.track !== 'video').map((p) => p.audio)
 				);
 				const length = totalLength(parts.map((p) => p.clip));
 				try {
@@ -571,20 +608,20 @@
 					if (!data.length) throw new Error('FFmpegから空の出力が返されました');
 					return {
 						data,
-						reencodedVideo: currentKind === 'video' && !canCopyVideo(segments, videoFormat)
+						reencodedVideo: asVideo && !canCopyVideo(video, audio, videoFormat)
 					};
 				} finally {
 					await ctx.deleteFile(output);
 					await ctx.deleteFile(RNNOISE_MODEL);
 				}
 			});
-			const mime =
-				currentKind === 'video' ? VIDEO_OUTPUT[videoFormat].mime : AUDIO_OUTPUT[audioFormat].mime;
+			const mime = asVideo ? VIDEO_OUTPUT[videoFormat].mime : AUDIO_OUTPUT[audioFormat].mime;
 			const blob = new Blob([new Uint8Array(done.data)], { type: mime });
 			result = {
 				blob,
 				url: URL.createObjectURL(blob),
 				name: outputName(firstName, format),
+				isVideo: asVideo,
 				reencodedVideo: done.reencodedVideo
 			};
 			progress = 100;
@@ -630,7 +667,12 @@
 	function onKeydown(e: KeyboardEvent) {
 		// 入力欄での入力は妨げない
 		const target = e.target as HTMLElement;
-		if (['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName) || isExporting || !kind) return;
+		if (
+			['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName) ||
+			isExporting ||
+			!materials.length
+		)
+			return;
 		const mod = e.ctrlKey || e.metaKey;
 		const key = e.key.toLowerCase();
 		if (mod && key === 'z') {
@@ -643,6 +685,10 @@
 		} else if (mod && key === 'd') {
 			e.preventDefault();
 			duplicateSelected();
+		} else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && selected.length) {
+			// 選んだ区間を少し動かす（Shift で 1 秒）
+			e.preventDefault();
+			move(selected, (e.shiftKey ? 1 : 0.1) * (e.key === 'ArrowLeft' ? -1 : 1), null);
 		} else if (mod || e.altKey) {
 			return;
 		} else if (key === 's' && canSplit) {
@@ -652,7 +698,7 @@
 			// ボタンにフォーカスがあるときは、ボタンを押す動作に任せる。長押しでは切り替え続けない
 			e.preventDefault();
 			if (!e.repeat) player?.toggle();
-		} else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.length) {
+		} else if ((e.key === 'Delete' || e.key === 'Backspace') && (selected.length || selectedGap)) {
 			e.preventDefault();
 			removeSelected();
 		} else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -724,7 +770,7 @@
 		<p role="alert" class="mb-4 text-sm text-red-600">{loadError}</p>
 	{/if}
 
-	{#if kind && materials.length}
+	{#if materials.length}
 		<div class="mb-4 grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
 			<section>
 				<h2 class="mb-2 font-medium text-gray-900">素材</h2>
@@ -747,7 +793,6 @@
 				<h2 class="mb-2 font-medium text-gray-900">プレビュー</h2>
 				<SequencePlayer
 					bind:this={player}
-					{kind}
 					{clips}
 					materials={materialMap}
 					bind:playhead
@@ -795,20 +840,27 @@
 			</div>
 			<!-- 選択中の区間の操作。選んでいなくても同じ大きさで出し、配置が動かないようにする -->
 			<div
-				class="mb-2 flex flex-wrap items-center gap-3 rounded border px-3 py-1.5 text-sm {selectedClips.length
+				class="mb-2 flex flex-wrap items-center gap-3 rounded border px-3 py-1.5 text-sm {selectedClips.length ||
+				selectedGap
 					? 'border-blue-200 bg-blue-50'
 					: 'border-gray-200 bg-gray-50'}"
 			>
 				<!-- 文言の長さで改行や幅が変わらないよう、短い表記・折り返しなし・固定幅にする -->
 				<span
-					class="w-24 shrink-0 whitespace-nowrap {selectedClips.length
+					class="w-24 shrink-0 whitespace-nowrap {selectedClips.length || selectedGap
 						? 'text-blue-900'
 						: 'text-gray-500'}"
-					title={selectedClips.length
-						? ''
-						: '区間をクリックすると編集できます（Shift+クリックで複数）'}
+					title={selectedGap
+						? '削除で、この間の後ろをすべてのトラックで前へ詰めます'
+						: selectedClips.length
+							? ''
+							: '区間をクリックすると編集できます（Shift+クリックで複数）。何もないところをクリックすると間を選べます'}
 				>
-					{selectedClips.length ? `${selectedClips.length}区間を選択` : '未選択'}
+					{selectedGap
+						? '間を選択'
+						: selectedClips.length
+							? `${selectedClips.length}区間を選択`
+							: '未選択'}
 				</span>
 				{#each [['fadeIn', 'フェードイン'], ['fadeOut', 'フェードアウト']] as const as [edge, label] (edge)}
 					<label
@@ -848,8 +900,8 @@
 				</button>
 				<button
 					onclick={() => removeSelected()}
-					disabled={isExporting || !selectedClips.length}
-					title="削除（Delete）"
+					disabled={isExporting || (!selectedClips.length && !selectedGap)}
+					title={selectedGap ? '間を詰める（Delete）' : '削除（Delete）'}
 					class="rounded border border-gray-300 bg-white px-2 py-0.5 text-red-700 hover:bg-red-50 disabled:opacity-40"
 				>
 					<Icon icon="mdi:delete" class="mr-1 inline h-4 w-4" />削除
@@ -860,12 +912,12 @@
 				materials={materialMap}
 				bind:playhead
 				bind:selected
+				bind:selectedGap
 				following={playing}
 				disabled={isExporting}
-				onMove={(from, to) => editClips(moveClip(clips, from, to))}
+				onMove={move}
 				onTrim={trim}
-				onRemove={(index) => removeSelected(index)}
-				onDropMaterial={(id, index) => addToSequence(id, index)}
+				onDropMaterial={(id, at, track) => addToSequence(id, at, track)}
 			/>
 		</section>
 
@@ -874,7 +926,7 @@
 		>
 			<div class="text-sm">
 				<label for="media-editor-format" class="mb-1 block font-medium">出力形式</label>
-				{#if kind === 'video'}
+				{#if hasVideo}
 					<select
 						id="media-editor-format"
 						bind:value={videoFormat}
@@ -905,7 +957,7 @@
 				<input type="checkbox" bind:checked={normalize} disabled={isExporting} />
 				全体の音量を揃える
 			</label>
-			{#if kind === 'video'}
+			{#if hasVideo}
 				<p class="max-w-md flex-1 text-xs text-gray-600">
 					区間が1つで素材の先頭から始まり、元の映像をそのまま入れられる形式なら映像は再エンコードしません。それ以外は再エンコードするため、動画の長さの数倍の時間がかかることがあります。大きさとフレームレートは最初の区間に揃えます。
 				</p>
@@ -964,11 +1016,11 @@
 				<p class="mb-2 text-sm text-gray-600">
 					{result.name}（{formatSize(
 						result.blob.size
-					)}）{#if kind === 'video'}・映像は{result.reencodedVideo
+					)}）{#if result.isVideo}・映像は{result.reencodedVideo
 							? '再エンコードしました'
 							: '元のまま'}{/if}
 				</p>
-				{#if kind === 'video'}
+				{#if result.isVideo}
 					<!-- svelte-ignore a11y_media_has_caption -->
 					<video src={result.url} controls class="max-h-96 w-full rounded bg-black"></video>
 				{:else}

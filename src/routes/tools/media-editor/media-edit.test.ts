@@ -54,6 +54,7 @@ function segment(
 ): Segment {
 	return {
 		input,
+		at: 0,
 		start,
 		end,
 		probe,
@@ -115,12 +116,15 @@ describe('parseProbe', () => {
 	});
 });
 
-describe('buildEditArgs（音声）', () => {
-	it('区間ごとに -ss/-t でカットし、素材ごとのノイズ軽減をかけてから concat で結合する', () => {
+const STEREO = 'aformat=sample_rates=48000:channel_layouts=stereo';
+
+describe('buildEditArgs（音声だけ）', () => {
+	it('区間ごとに -ss/-t でカットして処理し、開始時刻へずらしてから重ねる', () => {
 		const args = buildEditArgs(
+			[],
 			[
-				segment('/m0/source.wav', audioProbe, 1.5, 10, { denoise: 'off', voice: 'medium' }),
-				segment('/m1/source.mp3', audioProbe, 0, 60, { denoise: 'high', voice: 'off' })
+				segment('/m0/a.wav', audioProbe, 1.5, 10, { denoise: 'off', voice: 'medium' }),
+				segment('/m1/b.mp3', audioProbe, 0, 60, { denoise: 'high', voice: 'off' }, 4, { at: 2.5 })
 			],
 			{ kind: 'audio', format: 'mp3' },
 			'output.mp3'
@@ -132,64 +136,86 @@ describe('buildEditArgs（音声）', () => {
 			'-t',
 			'8.500',
 			'-i',
-			'/m0/source.wav',
+			'/m0/a.wav',
 			'-t',
 			'60.000',
 			'-i',
-			'/m1/source.mp3'
+			'/m1/b.mp3'
 		]);
 		expect(filterOf(args)).toBe(
-			'[0:a:0]arnndn=m=rnnoise.rnnn:mix=0.85[a0];[1:a:0]afftdn=nr=24:nf=-50:tn=1[a1];[a0][a1]concat=n=2:v=0:a=1[aout]'
+			`[0:a:0]arnndn=m=rnnoise.rnnn:mix=0.85,${STEREO}[a0];` +
+				`[1:a:0]afftdn=nr=24:nf=-50:tn=1,volume=4,${STEREO},adelay=2500:all=1[a1];` +
+				'[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]'
 		);
 		expect(args.slice(-5)).toEqual(['-c:a', 'libmp3lame', '-b:a', '192k', 'output.mp3']);
 	});
 
 	it('終了は素材の長さに丸め、長さ0の区間・選択肢にない値は拒否する', () => {
 		const args = buildEditArgs(
+			[],
 			[segment('in.wav', audioProbe, 50, 99)],
 			{ kind: 'audio', format: 'wav' },
 			'output.wav'
 		);
 		expect(args).toEqual(expect.arrayContaining(['-t', '10.000', 'pcm_s16le']));
-		expect(filterOf(args)).toBe('[0:a:0]anull[a0];[a0]anull[aout]');
+		expect(filterOf(args)).toBe(`[0:a:0]${STEREO}[a0];[a0]anull[aout]`);
 		expect(() =>
-			buildEditArgs([segment('in.wav', audioProbe, 5, 5)], { kind: 'audio', format: 'mp3' }, 'o')
+			buildEditArgs(
+				[],
+				[segment('in.wav', audioProbe, 5, 5)],
+				{ kind: 'audio', format: 'mp3' },
+				'o'
+			)
 		).toThrow('長さが0');
 		expect(() =>
 			// @ts-expect-error 不正な形式
-			buildEditArgs([segment('in.wav', audioProbe)], { kind: 'audio', format: 'exe' }, 'o')
+			buildEditArgs([], [segment('in.wav', audioProbe)], { kind: 'audio', format: 'exe' }, 'o')
 		).toThrow('無効な出力形式');
 		expect(() =>
 			buildEditArgs(
+				[],
 				// @ts-expect-error 不正な強さ
 				[segment('in.wav', audioProbe, 0, 10, { denoise: 'x', voice: 'off' })],
 				{ kind: 'audio', format: 'mp3' },
 				'o'
 			)
 		).toThrow('無効な強さ');
+		expect(() => buildEditArgs([], [], { kind: 'audio', format: 'mp3' }, 'o')).toThrow('空');
 	});
 });
 
 describe('buildEditArgs（動画）', () => {
-	it('1本を先頭から使い、同じコーデックを入れられる形式なら映像はコピーし、音声だけ処理する', () => {
-		const segments = [segment('in.mp4', videoProbe, 0, 20, { denoise: 'low', voice: 'off' })];
-		expect(canCopyVideo(segments, 'mkv')).toBe(true);
-		// 途中から始めるとキーフレームの位置で音声とずれるため、コピーしない
-		expect(canCopyVideo([segment('in.mp4', videoProbe, 2)], 'mkv')).toBe(false);
-		expect(buildEditArgs(segments, { kind: 'video', format: 'mkv' }, 'output.mkv')).toEqual([
+	it('映像が1本で先頭から始まり、音声がはみ出さなければ映像はコピーし、音声だけ作る', () => {
+		const video = [segment('v.mp4', videoProbe, 0, 20)];
+		const audio = [segment('v.mp4', videoProbe, 0, 20, { denoise: 'low', voice: 'off' })];
+		expect(canCopyVideo(video, audio, 'mkv')).toBe(true);
+		// 途中から始める・後ろへずらす・音声がはみ出すときはコピーしない
+		expect(canCopyVideo([segment('v.mp4', videoProbe, 2)], [], 'mkv')).toBe(false);
+		expect(canCopyVideo([segment('v.mp4', videoProbe, 0, 20, none, 1, { at: 1 })], [], 'mkv')).toBe(
+			false
+		);
+		expect(
+			canCopyVideo(video, [segment('b.wav', audioProbe, 0, 5, none, 1, { at: 18 })], 'mkv')
+		).toBe(false);
+		const args = buildEditArgs(video, audio, { kind: 'video', format: 'mkv' }, 'output.mkv');
+		expect(args).toEqual([
 			'-hide_banner',
 			'-t',
 			'20.000',
 			'-i',
-			'in.mp4',
+			'v.mp4',
+			'-t',
+			'20.000',
+			'-i',
+			'v.mp4',
 			'-map',
 			'0:v:0',
 			'-c:v',
 			'copy',
 			'-filter_complex',
-			'[0:a:0]afftdn=nr=6:nf=-50:tn=1[a0]',
+			`[1:a:0]afftdn=nr=6:nf=-50:tn=1,${STEREO}[a0];[a0]anull[aout]`,
 			'-map',
-			'[a0]',
+			'[aout]',
 			'-c:a',
 			'aac',
 			'-b:a',
@@ -198,49 +224,96 @@ describe('buildEditArgs（動画）', () => {
 		]);
 	});
 
-	it('HEVC を MP4 にコピーするときは hvc1 のタグを付ける。WebM に H.264 は入れられないため再エンコードする', () => {
+	it('HEVC を MP4 にコピーするときは hvc1 のタグを付け、音声がなければ -an にする', () => {
 		const hevc = buildEditArgs(
 			[segment('in.mkv', { ...videoProbe, videoCodec: 'hevc' })],
+			[],
 			{ kind: 'video', format: 'mp4' },
 			'o.mp4'
 		);
-		expect(hevc).toEqual(expect.arrayContaining(['-c:v', 'copy', '-tag:v', 'hvc1']));
-		const segments = [segment('in.mp4', videoProbe)];
-		expect(canCopyVideo(segments, 'webm')).toBe(false);
-		const args = buildEditArgs(segments, { kind: 'video', format: 'webm' }, 'output.webm');
-		expect(args).toEqual(expect.arrayContaining(['libvpx', 'libopus']));
-		expect(filterOf(args)).toContain('[v0][a0]concat=n=1:v=1:a=1[vout][aout]');
+		expect(hevc).toEqual(expect.arrayContaining(['-c:v', 'copy', '-tag:v', 'hvc1', '-an']));
 	});
 
-	it('結合では1本目の大きさ（偶数）とフレームレートに揃え、音声のない動画には同じ長さの無音を入れる', () => {
+	it('映像は時刻順に並べて間を黒で埋め、最初の区間の大きさとフレームレートに揃える', () => {
 		const args = buildEditArgs(
 			[
-				segment('a.mp4', { ...videoProbe, width: 1279, height: 721, fps: 25 }),
-				segment('b.mov', { ...videoProbe, hasAudio: false, duration: 12 }, 2, 40)
+				segment('b.mov', { ...videoProbe, duration: 12 }, 2, 12, none, 1, { at: 13 }),
+				segment('a.mp4', { ...videoProbe, width: 1279, height: 721, fps: 25 }, 0, 10)
 			],
+			[segment('bgm.wav', audioProbe, 0, 30, none, 1, { at: 1 })],
 			{ kind: 'video', format: 'mp4' },
 			'output.mp4'
 		);
 		const filter = filterOf(args);
+		// 入力は映像を時刻順（a.mp4 → b.mov）、その後に音声
+		expect(args.filter((a) => /\.(mp4|mov|wav)$/.test(a)).slice(0, 3)).toEqual([
+			'a.mp4',
+			'b.mov',
+			'bgm.wav'
+		]);
 		expect(filter).toContain(
-			'[0:v:0]scale=1280:722:force_original_aspect_ratio=decrease,pad=1280:722:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25[v0]'
+			'[0:v:0]scale=1280:722:force_original_aspect_ratio=decrease,pad=1280:722:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,format=yuv420p[v0]'
 		);
-		expect(filter).toContain('anullsrc=r=48000:cl=stereo,atrim=duration=10.000[s1]');
-		expect(filter).toContain('[v0][a0][v1][s1]concat=n=2:v=1:a=1[vout][aout]');
-		expect(args).toEqual(expect.arrayContaining(['libx264', '-movflags', '+faststart']));
+		// 10〜13 秒の間と、映像の終わり（23 秒）から音声の終わり（31 秒）までを黒で埋める
+		expect(filter).toContain('color=c=black:s=1280x722:r=25:d=3.000,format=yuv420p,setsar=1[g1]');
+		expect(filter).toContain('color=c=black:s=1280x722:r=25:d=8.000,format=yuv420p,setsar=1[g3]');
+		expect(filter).toContain('[v0][g1][v1][g3]concat=n=4:v=1:a=0[vout]');
+		expect(filter).toContain(`[2:a:0]${STEREO},adelay=1000:all=1[a0]`);
+		expect(args).toEqual(expect.arrayContaining(['libx264', '-movflags', '+faststart', '[aout]']));
 		expect(args.at(-1)).toBe('output.mp4');
 	});
 
-	it('どれも音声がなければ音声なしで書き出す', () => {
-		const silent = { ...videoProbe, hasAudio: false };
-		const args = buildEditArgs(
-			[segment('a.mp4', silent), segment('b.mp4', silent)],
-			{ kind: 'video', format: 'avi' },
-			'output.avi'
+	it('回転・反転・フェードがあれば映像はコピーせず、回転後の大きさに揃える', () => {
+		const rotated = segment('a.mp4', videoProbe, 0, 30, none, 1, {
+			video: { rotate: 90, flip: true },
+			fadeOut: 1
+		});
+		expect(canCopyVideo([rotated], [], 'mp4')).toBe(false);
+		const filter = filterOf(
+			buildEditArgs([rotated], [], { kind: 'video', format: 'mp4' }, 'o.mp4')
 		);
-		expect(filterOf(args)).toMatch(/concat=n=2:v=1:a=0\[vout\]$/);
-		expect(args).not.toContain('[aout]');
-		expect(args).toEqual(expect.arrayContaining(['mpeg4']));
+		expect(filter).toBe(
+			'[0:v:0]transpose=1,hflip,scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p,fade=t=out:st=29.000:d=1.000[v0];[v0]null[vout]'
+		);
+	});
+
+	it('フェードは区間ごとにかけ、長すぎるフェードは区間に収める', () => {
+		const args = buildEditArgs(
+			[],
+			[
+				segment('a.wav', audioProbe, 0, 10, none, 1, { fadeIn: 1, fadeOut: 2 }),
+				segment('b.wav', audioProbe, 0, 1, none, 1, { at: 10, fadeIn: 2, fadeOut: 2 })
+			],
+			{ kind: 'audio', format: 'mp3' },
+			'o.mp3'
+		);
+		expect(filterOf(args)).toContain(
+			`[0:a:0]afade=t=in:st=0:d=1.000,afade=t=out:st=8.000:d=2.000,${STEREO}[a0]`
+		);
+		expect(filterOf(args)).toContain(
+			`[1:a:0]afade=t=in:st=0:d=0.500,afade=t=out:st=0.500:d=0.500,${STEREO},adelay=10000:all=1[a1]`
+		);
+		expect(() =>
+			buildEditArgs(
+				[],
+				[segment('a.wav', audioProbe, 0, 10, none, 1, { fadeIn: 3 })],
+				{ kind: 'audio', format: 'mp3' },
+				'o.mp3'
+			)
+		).toThrow('無効なフェード');
+	});
+
+	it('全体の音量を揃えるときは、重ねた後に1回だけ loudnorm をかける', () => {
+		const norm = 'loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo';
+		const args = buildEditArgs(
+			[segment('a.mp4', videoProbe)],
+			[segment('a.mp4', videoProbe), segment('b.wav', audioProbe, 0, 5, none, 1, { at: 3 })],
+			{ kind: 'video', format: 'mp4', normalize: true },
+			'o.mp4'
+		);
+		expect(filterOf(args)).toContain(
+			`[a0][a1]amix=inputs=2:duration=longest:normalize=0,${norm}[aout]`
+		);
 	});
 });
 
@@ -270,85 +343,6 @@ describe('audioFilter', () => {
 		);
 		expect(audioFilter(audio({ gain: 16 }))).toBe('volume=16');
 		expect(() => audioFilter(audio({ gain: 3 }))).toThrow('無効な音量');
-		const args = buildEditArgs(
-			[segment('a.wav', audioProbe, 0, 10, none, 4), segment('b.wav', audioProbe)],
-			{ kind: 'audio', format: 'mp3' },
-			'o.mp3'
-		);
-		expect(args[args.indexOf('-filter_complex') + 1]).toBe(
-			'[0:a:0]volume=4[a0];[1:a:0]anull[a1];[a0][a1]concat=n=2:v=0:a=1[aout]'
-		);
-	});
-});
-
-describe('フェードと映像の向き', () => {
-	it('区間ごとにフェードをかけ、長すぎるフェードは区間に収める', () => {
-		const args = buildEditArgs(
-			[
-				segment('a.wav', audioProbe, 0, 10, none, 1, { fadeIn: 1, fadeOut: 2 }),
-				segment('b.wav', audioProbe, 0, 1, none, 1, { fadeIn: 2, fadeOut: 2 })
-			],
-			{ kind: 'audio', format: 'mp3' },
-			'o.mp3'
-		);
-		expect(filterOf(args)).toBe(
-			'[0:a:0]afade=t=in:st=0:d=1.000,afade=t=out:st=8.000:d=2.000[a0];[1:a:0]afade=t=in:st=0:d=0.500,afade=t=out:st=0.500:d=0.500[a1];[a0][a1]concat=n=2:v=0:a=1[aout]'
-		);
-		expect(() =>
-			buildEditArgs(
-				[segment('a.wav', audioProbe, 0, 10, none, 1, { fadeIn: 3 })],
-				{ kind: 'audio', format: 'mp3' },
-				'o.mp3'
-			)
-		).toThrow('無効なフェード');
-	});
-
-	it('回転・反転・フェードがあれば映像はコピーせず、回転後の大きさに揃える', () => {
-		const rotated = segment('a.mp4', videoProbe, 0, 30, none, 1, {
-			video: { rotate: 90, flip: true },
-			fadeOut: 1
-		});
-		expect(canCopyVideo([rotated], 'mp4')).toBe(false);
-		expect(canCopyVideo([segment('a.mp4', videoProbe, 0, 30, none, 1, { fadeIn: 1 })], 'mp4')).toBe(
-			false
-		);
-		const filter = filterOf(buildEditArgs([rotated], { kind: 'video', format: 'mp4' }, 'o.mp4'));
-		expect(filter).toContain(
-			'[0:v:0]transpose=1,hflip,scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,fade=t=out:st=29.000:d=1.000[v0]'
-		);
-		expect(filter).toContain('[0:a:0]afade=t=out:st=29.000:d=1.000[a0]');
-	});
-});
-
-describe('全体の音量を揃える', () => {
-	const norm = 'loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo';
-
-	it('結合した後の全体に1回だけ loudnorm をかける', () => {
-		const audioArgs = buildEditArgs(
-			[segment('a.wav', audioProbe, 0, 10, none, 2), segment('b.wav', audioProbe)],
-			{ kind: 'audio', format: 'mp3', normalize: true },
-			'o.mp3'
-		);
-		expect(filterOf(audioArgs)).toBe(
-			`[0:a:0]volume=2[a0];[1:a:0]anull[a1];[a0][a1]concat=n=2:v=0:a=1,${norm}[aout]`
-		);
-		const videoArgs = buildEditArgs(
-			[segment('a.mp4', videoProbe), segment('b.mp4', videoProbe)],
-			{ kind: 'video', format: 'mp4', normalize: true },
-			'o.mp4'
-		);
-		expect(filterOf(videoArgs)).toContain(`concat=n=2:v=1:a=1[vout][acat];[acat]${norm}[aout]`);
-		expect(videoArgs).toEqual(expect.arrayContaining(['-map', '[aout]']));
-	});
-
-	it('映像をコピーするときも音声だけに揃える処理をかける', () => {
-		const args = buildEditArgs(
-			[segment('a.mp4', videoProbe)],
-			{ kind: 'video', format: 'mp4', normalize: true },
-			'o.mp4'
-		);
-		expect(args).toEqual(expect.arrayContaining(['-c:v', 'copy', '-map', '[aout]']));
-		expect(filterOf(args)).toBe(`[0:a:0]anull[a0];[a0]${norm}[aout]`);
 	});
 });
 

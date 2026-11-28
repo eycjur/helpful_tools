@@ -77,7 +77,7 @@ export const VIDEO_OUTPUT: Record<VideoFormat, VideoOutput> = {
 		extra: []
 	},
 	webm: {
-		label: 'WebM（VP8 / Opus）',
+		label: 'WebM（VP8 / Vorbis）',
 		mime: 'video/webm',
 		videoArgs: [
 			'-c:v',
@@ -93,7 +93,8 @@ export const VIDEO_OUTPUT: Record<VideoFormat, VideoOutput> = {
 			'-pix_fmt',
 			'yuv420p'
 		],
-		audioArgs: ['-c:a', 'libopus', '-b:a', '128k'],
+		// この FFmpeg.wasm の libopus はステレオで落ちる（メモリ違反）ため、WebM の音声は Vorbis にする
+		audioArgs: ['-c:a', 'libvorbis', '-b:a', '128k'],
 		copyable: ['vp8', 'vp9', 'av1'],
 		extra: []
 	},
@@ -256,9 +257,11 @@ export function processingLevelOf(audio: AudioSetting): ProcessingLevel | 'custo
 	return 'custom';
 }
 
-/** 書き出す1つの区間（素材の start〜end 秒）と、その素材・区間の設定 */
+/** 書き出す1つの区間（素材の start〜end 秒を、シーケンスの at 秒から置く）と、その素材・区間の設定 */
 export type Segment = {
 	input: string;
+	/** シーケンス上で始まる時刻（秒） */
+	at: number;
 	start: number;
 	end: number;
 	probe: ProbeInfo;
@@ -349,20 +352,23 @@ function fadeFilters(name: 'afade' | 'fade', fadeIn: number, fadeOut: number, le
 }
 
 /**
- * 映像を再エンコードせずに残せるか（区間が1つで先頭から始まり、出力形式にそのまま入れられるコーデックで、
- * 向きの変更・フェードがない）。途中から始めると、コピーした映像は直前のキーフレームから始まり音声とずれるため再エンコードする
+ * 映像を再エンコードせずに残せるか。映像の区間が1つで、シーケンスと素材の先頭から始まり、出力形式にそのまま入れられる
+ * コーデックで、向きの変更・フェードがなく、音声がその映像より後ろへはみ出さないとき。
+ * 途中から始めると、コピーした映像は直前のキーフレームから始まり音声とずれるため再エンコードする
  */
-export function canCopyVideo(segments: Segment[], format: VideoFormat): boolean {
-	const first = segments[0];
+export function canCopyVideo(video: Segment[], audio: Segment[], format: VideoFormat): boolean {
+	const first = video[0];
 	const codec = first?.probe.videoCodec;
+	if (video.length !== 1 || !codec) return false;
+	const end = first.end - first.start;
 	return (
-		segments.length === 1 &&
+		first.at === 0 &&
 		first.start === 0 &&
 		first.fadeIn === 0 &&
 		first.fadeOut === 0 &&
 		orientFilter(first.video) === null &&
-		codec !== null &&
-		VIDEO_OUTPUT[format].copyable.includes(codec)
+		VIDEO_OUTPUT[format].copyable.includes(codec) &&
+		audio.every((s) => s.at + (checkedEnd(s) - s.start) <= end + 1e-6)
 	);
 }
 
@@ -371,108 +377,128 @@ function even(value: number): number {
 }
 
 /**
- * 区間ごとにカット（入力ごとの -ss / -t）して音の処理・フェードをかけ、concat で結合する引数
+ * シーケンスを書き出す引数。区間ごとに入力の -ss / -t でカットし、
+ * 映像は時刻順に並べて間を黒で埋めて concat し、音声は処理・フェードをかけてから adelay で開始時刻へずらし、amix で重ねる
  */
-export function buildEditArgs(segments: Segment[], plan: OutputPlan, output: string): string[] {
-	if (!segments.length) throw new Error('シーケンスが空です');
+export function buildEditArgs(
+	video: Segment[],
+	audio: Segment[],
+	plan: OutputPlan,
+	output: string
+): string[] {
 	const outputs: Record<string, unknown> = plan.kind === 'audio' ? AUDIO_OUTPUT : VIDEO_OUTPUT;
 	if (!Object.hasOwn(outputs, plan.format)) throw new Error('無効な出力形式です');
+	if (plan.kind === 'video' && !video.length) throw new Error('映像の区間がありません');
+	const videoSegments = plan.kind === 'video' ? [...video].sort((a, b) => a.at - b.at) : [];
+	if (!videoSegments.length && !audio.length) throw new Error('シーケンスが空です');
 
 	const args = ['-hide_banner'];
-	const lengths: number[] = [];
-	const fades: [number, number][] = [];
-	for (const segment of segments) {
-		const end = checkedEnd(segment);
-		const length = end - segment.start;
-		lengths.push(length);
-		fades.push(fadeLengths(segment, length));
+	const inputs: { segment: Segment; length: number; fades: [number, number] }[] = [];
+	for (const segment of [...videoSegments, ...audio]) {
+		if (!Number.isFinite(segment.at) || segment.at < 0) throw new Error('区間の位置が不正です');
+		const length = checkedEnd(segment) - segment.start;
+		inputs.push({ segment, length, fades: fadeLengths(segment, length) });
 		if (segment.start > 0) args.push('-ss', seconds(segment.start));
 		args.push('-t', seconds(length), '-i', segment.input);
 	}
-	const n = segments.length;
+	const total = Math.max(...inputs.map(({ segment, length }) => segment.at + length));
 	const chains: string[] = [];
-	/** 区間 i の音声（処理・フェード済み）のラベル */
-	const audioOf = (i: number) => {
+
+	// 音声: 区間ごとに処理してから開始時刻へずらし、重ねる。重ねる前に形式を揃えておく
+	const audioLabels = audio.map((segment, j) => {
+		const i = videoSegments.length + j;
+		const { length, fades } = inputs[i];
+		if (!segment.probe.hasAudio) throw new Error('音声を含まない素材があります');
 		const filters = [
-			audioFilter(segments[i].audio),
-			...fadeFilters('afade', ...fades[i], lengths[i])
-		].filter((f, j, all) => f !== 'anull' || all.length === 1);
-		chains.push(`[${i}:a:0]${filters.join(',')}[a${i}]`);
-		return `[a${i}]`;
-	};
+			audioFilter(segment.audio),
+			...fadeFilters('afade', ...fades, length),
+			'aformat=sample_rates=48000:channel_layouts=stereo'
+		].filter((f) => f !== 'anull');
+		const delay = Math.round(segment.at * 1000);
+		if (delay > 0) filters.push(`adelay=${delay}:all=1`);
+		chains.push(`[${i}:a:0]${filters.join(',')}[a${j}]`);
+		return `[a${j}]`;
+	});
+	let audioOut: string | null = null;
+	if (audioLabels.length) {
+		const mixed =
+			audioLabels.length > 1
+				? `${audioLabels.join('')}amix=inputs=${audioLabels.length}:duration=longest:normalize=0`
+				: `${audioLabels[0]}anull`;
+		chains.push(`${mixed}${plan.normalize ? `,${NORMALIZE}` : ''}[aout]`);
+		audioOut = '[aout]';
+	}
 
 	if (plan.kind === 'audio') {
-		if (segments.some((s) => !s.probe.hasAudio)) throw new Error('音声を含まない素材があります');
-		const inputs = segments.map((_, i) => audioOf(i)).join('');
-		const joined = n > 1 ? `concat=n=${n}:v=0:a=1` : 'anull';
-		chains.push(`${inputs}${joined}${plan.normalize ? `,${NORMALIZE}` : ''}[aout]`);
 		args.push('-filter_complex', chains.join(';'), '-map', '[aout]', '-vn');
 		args.push(...AUDIO_OUTPUT[plan.format].codecArgs, output);
 		return args;
 	}
 
 	const out = VIDEO_OUTPUT[plan.format];
-	if (segments.some((s) => s.probe.videoCodec === null))
+	if (videoSegments.some((s) => s.probe.videoCodec === null))
 		throw new Error('映像を含まない素材があります');
+	const mapAudio = () => (audioOut ? ['-map', audioOut, ...out.audioArgs] : ['-an']);
 
-	if (canCopyVideo(segments, plan.format)) {
+	if (canCopyVideo(videoSegments, audio, plan.format)) {
 		args.push('-map', '0:v:0', '-c:v', 'copy');
 		// MKV などの hev1 のまま MP4/MOV に入れると、Apple の環境で再生できないことがある
-		if (segments[0].probe.videoCodec === 'hevc' && (plan.format === 'mp4' || plan.format === 'mov'))
+		if (
+			videoSegments[0].probe.videoCodec === 'hevc' &&
+			(plan.format === 'mp4' || plan.format === 'mov')
+		)
 			args.push('-tag:v', 'hvc1');
-		if (segments[0].probe.hasAudio) {
-			const label = audioOf(0);
-			if (plan.normalize) chains.push(`${label}${NORMALIZE}[aout]`);
-			const mapped = plan.normalize ? '[aout]' : label;
-			args.push('-filter_complex', chains.join(';'), '-map', mapped, ...out.audioArgs);
-		} else {
-			args.push('-an');
-		}
-		args.push(...out.extra, output);
+		if (chains.length) args.push('-filter_complex', chains.join(';'));
+		args.push(...mapAudio(), ...out.extra, output);
 		return args;
 	}
 
-	// 結合や形式の変換では映像を再エンコードする。大きさは1本目（向きを直した後）に揃え、余白は黒で埋める
-	const first = segments[0];
+	// 映像を再エンコードする。大きさは最初の区間（向きを直した後）に揃え、余白・間は黒で埋める
+	const first = videoSegments[0];
 	if (first.probe.width === null || first.probe.height === null)
 		throw new Error('映像の大きさを読み取れませんでした');
 	const sideways = first.video.rotate === 90 || first.video.rotate === 270;
 	const w = even(sideways ? first.probe.height : first.probe.width);
 	const h = even(sideways ? first.probe.width : first.probe.height);
-	// フレームレートの異なる映像を concat すると FFmpeg.wasm が止まるため、1本目に揃える
+	// フレームレートの異なる映像を concat すると FFmpeg.wasm が止まるため、最初の区間に揃える
 	const fps =
 		first.probe.fps !== null && first.probe.fps > 0 && first.probe.fps <= 240
 			? first.probe.fps
 			: 30;
-	const withAudio = segments.some((s) => s.probe.hasAudio);
-	let concatInputs = '';
-	segments.forEach((segment, i) => {
+	const parts: string[] = [];
+	const black = (length: number) => {
+		const label = `[g${parts.length}]`;
+		chains.push(
+			`color=c=black:s=${w}x${h}:r=${fps}:d=${seconds(length)},format=yuv420p,setsar=1${label}`
+		);
+		parts.push(label);
+	};
+	let cursor = 0;
+	videoSegments.forEach((segment, i) => {
+		const { length, fades } = inputs[i];
+		if (segment.at > cursor + 0.001) black(segment.at - cursor);
 		const filters = [
 			orientFilter(segment.video),
 			`scale=${w}:${h}:force_original_aspect_ratio=decrease`,
 			`pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2`,
 			'setsar=1',
 			`fps=${fps}`,
-			...fadeFilters('fade', ...fades[i], lengths[i])
+			'format=yuv420p',
+			...fadeFilters('fade', ...fades, length)
 		].filter((f) => f !== null);
 		chains.push(`[${i}:v:0]${filters.join(',')}[v${i}]`);
-		concatInputs += `[v${i}]`;
-		if (!withAudio) return;
-		if (segment.probe.hasAudio) {
-			concatInputs += audioOf(i);
-		} else {
-			// 音声のない動画には同じ長さの無音を入れて、結合の前後で音と映像がずれないようにする
-			chains.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${seconds(lengths[i])}[s${i}]`);
-			concatInputs += `[s${i}]`;
-		}
+		parts.push(`[v${i}]`);
+		cursor = Math.max(cursor, segment.at + length);
 	});
+	// 音声が映像より後ろまで続くなら、映像の終わりも黒で延ばす
+	if (total > cursor + 0.001) black(total - cursor);
 	chains.push(
-		`${concatInputs}concat=n=${n}:v=1:a=${withAudio ? 1 : 0}[vout]${withAudio ? (plan.normalize ? '[acat]' : '[aout]') : ''}`
+		parts.length > 1
+			? `${parts.join('')}concat=n=${parts.length}:v=1:a=0[vout]`
+			: `${parts[0]}null[vout]`
 	);
-	if (withAudio && plan.normalize) chains.push(`[acat]${NORMALIZE}[aout]`);
 	args.push('-filter_complex', chains.join(';'), '-map', '[vout]');
-	if (withAudio) args.push('-map', '[aout]', ...out.audioArgs);
-	args.push(...out.videoArgs, ...out.extra, output);
+	args.push(...mapAudio(), ...out.videoArgs, ...out.extra, output);
 	return args;
 }
 

@@ -61,21 +61,8 @@ describe('buildArgs', () => {
 });
 
 describe('outputName', () => {
-	it('出力名とOpusの引数は形式に合わせる', () => {
-		expect(outputName('rec.wav', 'opus')).toBe('rec_compressed.opus');
-		const opus = { format: 'opus' as const, bitrateKbps: 64, mono: false, sampleRate: null };
-		expect(buildArgs('in.wav', 'out.opus', opus)).toEqual([
-			'-i',
-			'in.wav',
-			'-vn',
-			'-c:a',
-			'libopus',
-			'-b:a',
-			'64k',
-			'out.opus'
-		]);
-		expect(buildArgs('in.wav', 'out.opus', { ...opus, sampleRate: 48000 })).toContain('48000');
-		expect(() => buildArgs('in.wav', 'out.opus', { ...opus, sampleRate: 44100 })).toThrow();
+	it('出力名は形式に合わせる', () => {
+		expect(outputName('rec.wav', 'mp3')).toBe('rec_compressed.mp3');
 		expect(outputName('rec.wav', 'aac')).toBe('rec_compressed.m4a');
 	});
 });

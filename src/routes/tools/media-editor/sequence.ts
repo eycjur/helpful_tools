@@ -1,131 +1,301 @@
 /**
- * シーケンス（1本のトラック）の操作。区間は素材への参照（素材の start〜end 秒）として持ち、
- * 分割・移動・トリム・削除は配列を作り直す純粋関数で行う（元のファイルには触らない）
+ * シーケンス（映像・音声1・音声2の3トラック）の操作。区間は素材への参照（素材の start〜end 秒）と、
+ * シーケンス上の開始時刻 at を持つ。同じトラックの中では重ならず、間は空けてよい。
+ * 動画から作った映像と音の区間は同じ link を持ち、移動・トリム・分割は一緒に行う。
+ * どの操作も配列を作り直す純粋関数で行う（元のファイルには触らない）
  */
+
+export type TrackId = 'video' | 'audio1' | 'audio2';
+export const TRACKS: TrackId[] = ['video', 'audio1', 'audio2'];
+export const AUDIO_TRACKS: TrackId[] = ['audio1', 'audio2'];
 
 export type Clip = {
 	id: number;
 	materialId: number;
+	track: TrackId;
+	/** シーケンス上で始まる時刻（秒） */
+	at: number;
+	/** 素材の中の範囲（秒） */
 	start: number;
 	end: number;
 	/** フェードイン・フェードアウトの長さ（秒） */
 	fadeIn: number;
 	fadeOut: number;
+	/** 動画の映像と音を結ぶ番号。null なら単独 */
+	link: number | null;
 };
+
+/** トラック上の何もない範囲 */
+export type Gap = { track: TrackId; start: number; end: number };
 
 /** これより短い区間は作らない（秒） */
 export const MIN_CLIP_LENGTH = 0.1;
+/** 時刻の比較で同じとみなす差（秒） */
+const EPSILON = 1e-6;
 
 export function clipLength(clip: Clip): number {
 	return clip.end - clip.start;
 }
 
+export function clipEnd(clip: Clip): number {
+	return clip.at + clipLength(clip);
+}
+
+/** シーケンス全体の長さ（いちばん後ろで終わる区間の終わり） */
 export function totalLength(clips: Clip[]): number {
-	return clips.reduce((sum, clip) => sum + clipLength(clip), 0);
+	return clips.reduce((max, clip) => Math.max(max, clipEnd(clip)), 0);
 }
 
-/** 各区間がシーケンス上で始まる時刻 */
-export function clipOffsets(clips: Clip[]): number[] {
-	const offsets: number[] = [];
-	let t = 0;
-	for (const clip of clips) {
-		offsets.push(t);
-		t += clipLength(clip);
+export function trackClips(clips: Clip[], track: TrackId): Clip[] {
+	return clips.filter((c) => c.track === track).sort((a, b) => a.at - b.at);
+}
+
+/** 同じ link の区間（link がなければ自分だけ）の id */
+export function groupOf(clips: Clip[], id: number): number[] {
+	const clip = clips.find((c) => c.id === id);
+	if (!clip) return [];
+	if (clip.link === null) return [id];
+	return clips.filter((c) => c.link === clip.link).map((c) => c.id);
+}
+
+/** 選んだ区間に、一緒に動く区間を足す */
+export function withGroups(clips: Clip[], ids: number[]): number[] {
+	return [...new Set(ids.flatMap((id) => groupOf(clips, id)))];
+}
+
+/** 同じトラックで重なっている区間があるか */
+export function hasOverlap(clips: Clip[]): boolean {
+	for (const track of TRACKS) {
+		const list = trackClips(clips, track);
+		for (let i = 1; i < list.length; i++)
+			if (list[i].at < clipEnd(list[i - 1]) - EPSILON) return true;
 	}
-	return offsets;
+	return false;
 }
 
-/** シーケンス上の時刻 t を含む区間と、その区間内での素材の時刻。範囲外なら null */
-export function locate(clips: Clip[], t: number): { index: number; sourceTime: number } | null {
-	let offset = 0;
-	for (const [index, clip] of clips.entries()) {
-		const length = clipLength(clip);
-		// 最後の区間だけは終端ちょうども含める（末尾に再生位置を置けるように）
-		if (t < offset + length || (index === clips.length - 1 && t <= offset + length))
-			return t < offset ? null : { index, sourceTime: clip.start + (t - offset) };
-		offset += length;
+/** トラック上の時刻 t にある区間 */
+export function clipAt(clips: Clip[], track: TrackId, t: number): Clip | null {
+	return (
+		clips.find((c) => c.track === track && t >= c.at - EPSILON && t < clipEnd(c) - EPSILON) ?? null
+	);
+}
+
+/** 長さ length の区間を、指定のトラックすべてで重ならずに置ける、at 以降でいちばん早い時刻 */
+export function findFree(clips: Clip[], tracks: TrackId[], at: number, length: number): number {
+	let t = Math.max(0, at);
+	for (let guard = 0; guard <= clips.length; guard++) {
+		const blocking = clips.find(
+			(c) => tracks.includes(c.track) && c.at < t + length - EPSILON && clipEnd(c) > t + EPSILON
+		);
+		if (!blocking) return t;
+		t = clipEnd(blocking);
 	}
-	return null;
+	return t;
 }
 
-/** 時刻 t で区間を2つに分ける。分けた結果が短すぎる位置では何もしない */
-export function splitAt(clips: Clip[], t: number, newId: number): Clip[] {
-	const found = locate(clips, t);
-	if (!found) return clips;
-	const clip = clips[found.index];
-	const at = found.sourceTime;
-	if (at - clip.start < MIN_CLIP_LENGTH || clip.end - at < MIN_CLIP_LENGTH) return clips;
-	// フェードインは前半、フェードアウトは後半に残す
-	return [
-		...clips.slice(0, found.index),
-		{ ...clip, end: at, fadeOut: 0 },
-		{ ...clip, id: newId, start: at, fadeIn: 0 },
-		...clips.slice(found.index + 1)
-	];
+/**
+ * 選んだ区間（と一緒に動く区間）を delta 秒動かす。単独の音声は toTrack の音声トラックへ移せる。
+ * 変わらなければ元の配列を、ほかの区間と重なるなら null を返す
+ */
+export function moveClips(
+	clips: Clip[],
+	ids: number[],
+	delta: number,
+	toTrack: TrackId | null = null
+): Clip[] | null {
+	const moving = new Set(withGroups(clips, ids));
+	if (!moving.size) return clips;
+	// 0 秒より前には出さない
+	const earliest = Math.min(...clips.filter((c) => moving.has(c.id)).map((c) => c.at));
+	const shift = Math.max(delta, -earliest);
+	let changed = shift !== 0;
+	const next = clips.map((c) => {
+		if (!moving.has(c.id)) return c;
+		// 動画と結んだ区間はトラックを変えない（音声トラックどうしの移動は単独の音声だけ）
+		const track =
+			toTrack && c.link === null && c.track !== 'video' && AUDIO_TRACKS.includes(toTrack)
+				? toTrack
+				: c.track;
+		if (track !== c.track) changed = true;
+		return { ...c, at: c.at + shift, track };
+	});
+	if (!changed) return clips;
+	return hasOverlap(next) ? null : next;
 }
 
-/** from の区間を、移動前の並びで to の位置（0〜length）の前に入れる */
-export function moveClip(clips: Clip[], from: number, to: number): Clip[] {
-	if (from < 0 || from >= clips.length) return clips;
-	const target = Math.max(0, Math.min(clips.length, to));
-	if (target === from || target === from + 1) return clips;
-	const next = clips.filter((_, i) => i !== from);
-	next.splice(target > from ? target - 1 : target, 0, clips[from]);
-	return next;
-}
-
-/** 区間の開始または終了を素材の時刻 value に動かす（素材の範囲と最短の長さに収める） */
+/**
+ * 区間の開始または終了を素材の時刻 value に動かす（一緒に動く区間も同じだけ）。開始を動かすと、
+ * シーケンス上の左端も同じだけ動く。素材の範囲・最短の長さに収め、ほかの区間に重なるなら動かさない
+ */
 export function trimClip(
 	clips: Clip[],
-	index: number,
+	id: number,
 	edge: 'start' | 'end',
 	value: number,
 	materialDuration: number
 ): Clip[] {
-	const clip = clips[index];
+	const clip = clips.find((c) => c.id === id);
 	if (!clip || !Number.isFinite(value)) return clips;
-	const next =
+	const target =
 		edge === 'start'
-			? { ...clip, start: Math.max(0, Math.min(value, clip.end - MIN_CLIP_LENGTH)) }
-			: {
-					...clip,
-					end: Math.min(materialDuration, Math.max(value, clip.start + MIN_CLIP_LENGTH))
-				};
-	// 範囲の端で動かなかったときは、同じ配列を返して履歴を増やさない
-	if (next.start === clip.start && next.end === clip.end) return clips;
-	return clips.map((c, i) => (i === index ? next : c));
+			? Math.max(0, Math.min(value, clip.end - MIN_CLIP_LENGTH))
+			: Math.min(materialDuration, Math.max(value, clip.start + MIN_CLIP_LENGTH));
+	const group = new Set(groupOf(clips, id));
+	let delta = target - clip[edge];
+	// 開始を前へ延ばすときは、シーケンスの 0 秒より前に出ないところで止める
+	if (edge === 'start')
+		delta = Math.max(delta, -Math.min(...clips.filter((c) => group.has(c.id)).map((c) => c.at)));
+	if (delta === 0) return clips;
+	const next = clips.map((c) => {
+		if (!group.has(c.id)) return c;
+		if (edge === 'start') {
+			const start = Math.max(0, Math.min(c.start + delta, c.end - MIN_CLIP_LENGTH));
+			return { ...c, start, at: c.at + (start - c.start) };
+		}
+		return {
+			...c,
+			end: Math.max(c.start + MIN_CLIP_LENGTH, Math.min(c.end + delta, materialDuration))
+		};
+	});
+	// 左端が 0 秒より前に出たり、ほかの区間に重なったりするなら動かさない
+	if (next.some((c) => c.at < -EPSILON) || hasOverlap(next)) return clips;
+	return next;
 }
 
-export function removeClip(clips: Clip[], index: number): Clip[] {
-	return clips.filter((_, i) => i !== index);
+/**
+ * 時刻 t をまたぐ区間を2つに分ける。ids を渡したらその区間（と一緒に動く区間）だけ、なければすべて。
+ * フェードインは前半、フェードアウトは後半に残し、分けた後半どうしも結ぶ
+ */
+export function splitAt(
+	clips: Clip[],
+	t: number,
+	ids: number[] | null,
+	newId: () => number
+): Clip[] {
+	const targets = ids ? new Set(withGroups(clips, ids)) : null;
+	const links = new Map<number, number>();
+	let changed = false;
+	const next = clips.flatMap((c) => {
+		if (targets && !targets.has(c.id)) return [c];
+		const at = c.start + (t - c.at);
+		if (at - c.start < MIN_CLIP_LENGTH || c.end - at < MIN_CLIP_LENGTH) return [c];
+		changed = true;
+		let link: number | null = null;
+		if (c.link !== null) {
+			if (!links.has(c.link)) links.set(c.link, newId());
+			link = links.get(c.link)!;
+		}
+		return [
+			{ ...c, end: at, fadeOut: 0 },
+			{ ...c, id: newId(), at: t, start: at, fadeIn: 0, link }
+		];
+	});
+	return changed ? next : clips;
 }
 
 export function removeClips(clips: Clip[], ids: number[]): Clip[] {
-	return clips.filter((c) => !ids.includes(c.id));
+	const next = clips.filter((c) => !ids.includes(c.id));
+	return next.length === clips.length ? clips : next;
 }
 
-/** 選んだ区間それぞれのすぐ後ろに複製を入れる。newId は複製ごとに新しい id を返す */
-export function duplicateClips(clips: Clip[], ids: number[], newId: () => number): Clip[] {
-	return clips.flatMap((c) => (ids.includes(c.id) ? [c, { ...c, id: newId() }] : [c]));
+/** 区間を消す。映像を消すときは結んだ音も消し、音だけを選んだときは音だけを消す */
+export function removeSelection(clips: Clip[], ids: number[]): Clip[] {
+	const videos = clips.filter((c) => ids.includes(c.id) && c.track === 'video');
+	const all = new Set([...ids, ...videos.flatMap((v) => groupOf(clips, v.id))]);
+	return removeClips(clips, [...all]);
 }
 
+/** フェードを変える（一緒に動く区間も同じにする） */
 export function setFade(clips: Clip[], id: number, edge: 'fadeIn' | 'fadeOut', value: number) {
-	return clips.map((c) => (c.id === id ? { ...c, [edge]: value } : c));
+	const group = new Set(groupOf(clips, id));
+	return clips.map((c) => (group.has(c.id) ? { ...c, [edge]: value } : c));
 }
 
-/** 素材の複数の範囲（無音を除いた区間など）を、index の位置にまとめて入れる */
-export function insertRanges(
+/** 選んだ区間（と一緒に動く区間）を、空いているいちばん近い後ろに複製する */
+export function duplicateClips(clips: Clip[], ids: number[], newId: () => number): Clip[] {
+	let next = clips;
+	const done = new Set<number>();
+	for (const id of withGroups(clips, ids)) {
+		if (done.has(id)) continue;
+		const group = groupOf(clips, id).map((g) => clips.find((c) => c.id === g)!);
+		group.forEach((c) => done.add(c.id));
+		const from = Math.min(...group.map((c) => c.at));
+		const to = Math.max(...group.map(clipEnd));
+		const at = findFree(
+			next,
+			group.map((c) => c.track),
+			to,
+			to - from
+		);
+		const link = group[0].link === null ? null : newId();
+		next = [...next, ...group.map((c) => ({ ...c, id: newId(), at: c.at - from + at, link }))];
+	}
+	return next;
+}
+
+function trackEnd(clips: Clip[], track: TrackId): number {
+	return clips.filter((c) => c.track === track).reduce((max, c) => Math.max(max, clipEnd(c)), 0);
+}
+
+/**
+ * 素材の範囲を区間にして置く。動画は映像と音声1を結んで置き（音がなければ映像だけ）、音声は音声1
+ * （その位置がふさがっていれば音声2）に置く。ranges を順に、at（なければ末尾）以降の空いているところへ詰めて並べる
+ */
+export function placeMaterial(
 	clips: Clip[],
-	index: number,
 	materialId: number,
 	ranges: { start: number; end: number }[],
+	options: { video: boolean; audio: boolean; at?: number; track?: TrackId },
 	newId: () => number
 ): Clip[] {
-	const at = Math.max(0, Math.min(clips.length, index));
-	const added = ranges
-		.filter((r) => r.end - r.start >= MIN_CLIP_LENGTH)
-		.map((r) => ({ id: newId(), materialId, start: r.start, end: r.end, fadeIn: 0, fadeOut: 0 }));
-	return [...clips.slice(0, at), ...added, ...clips.slice(at)];
+	let next = clips;
+	let cursor = options.at ?? null;
+	for (const range of ranges) {
+		const length = range.end - range.start;
+		if (length < MIN_CLIP_LENGTH) continue;
+		const base = { materialId, start: range.start, end: range.end, fadeIn: 0, fadeOut: 0 };
+		if (options.video) {
+			const tracks: TrackId[] = options.audio ? ['video', 'audio1'] : ['video'];
+			const from = cursor ?? Math.max(0, ...tracks.map((t) => trackEnd(next, t)));
+			const at = findFree(next, tracks, from, length);
+			const link = options.audio ? newId() : null;
+			next = [...next, ...tracks.map((track) => ({ ...base, id: newId(), track, at, link }))];
+			cursor = at + length;
+		} else {
+			const preferred = options.track && options.track !== 'video' ? options.track : 'audio1';
+			const candidates = [preferred, ...AUDIO_TRACKS.filter((t) => t !== preferred)];
+			const from = cursor ?? trackEnd(next, preferred);
+			// 指定の位置で空いているトラックを選ぶ。どちらもふさがっていれば、選んだトラックの空いているところへ
+			const track = candidates.find((t) => findFree(next, [t], from, length) === from) ?? preferred;
+			const at = findFree(next, [track], from, length);
+			next = [...next, { ...base, id: newId(), track, at, link: null }];
+			cursor = at + length;
+		}
+	}
+	return next;
+}
+
+/** トラック上の時刻 t の間（前後の区間の間）。区間の上や、最後の区間より後ろなら null */
+export function gapAt(clips: Clip[], track: TrackId, t: number): Gap | null {
+	if (clipAt(clips, track, t)) return null;
+	const list = trackClips(clips, track);
+	const after = list.find((c) => c.at >= t);
+	if (!after) return null;
+	const before = list.filter((c) => clipEnd(c) <= t + EPSILON).at(-1);
+	const start = before ? clipEnd(before) : 0;
+	return after.at - start > EPSILON ? { track, start, end: after.at } : null;
+}
+
+/**
+ * 間を詰める。間より後ろから始まる区間を、すべてのトラックで間の長さだけ前へ動かす（結んだ映像と音がずれないように）。
+ * ほかのトラックで、その範囲に区間があって重なるなら詰めない（null）
+ */
+export function closeGap(clips: Clip[], gap: Gap): Clip[] | null {
+	const length = gap.end - gap.start;
+	const next = clips.map((c) =>
+		c.at >= gap.end - EPSILON ? { ...c, at: Math.max(0, c.at - length) } : c
+	);
+	return hasOverlap(next) ? null : next;
 }
 
 /** t が候補のどれかに threshold 秒以内なら、その候補に吸着させる */
@@ -142,29 +312,7 @@ export function snap(t: number, candidates: number[], threshold: number): number
 	return best;
 }
 
-/** 素材全体の区間を index の位置に入れる */
-export function insertMaterial(
-	clips: Clip[],
-	index: number,
-	materialId: number,
-	duration: number,
-	id: number
-): Clip[] {
-	const at = Math.max(0, Math.min(clips.length, index));
-	return [
-		...clips.slice(0, at),
-		{ id, materialId, start: 0, end: duration, fadeIn: 0, fadeOut: 0 },
-		...clips.slice(at)
-	];
-}
-
-/** 素材 x 座標の位置（px）に区間を落としたとき、どの区間の前に入るか（区間の中央で判定） */
-export function dropIndex(clips: Clip[], x: number, pxPerSec: number): number {
-	let left = 0;
-	for (const [index, clip] of clips.entries()) {
-		const width = clipLength(clip) * pxPerSec;
-		if (x < left + width / 2) return index;
-		left += width;
-	}
-	return clips.length;
+/** 区間の始まりと終わり（吸着の候補にする） */
+export function edges(clips: Clip[], except: Set<number> = new Set()): number[] {
+	return clips.filter((c) => !except.has(c.id)).flatMap((c) => [c.at, clipEnd(c)]);
 }

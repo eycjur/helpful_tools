@@ -2,7 +2,7 @@
  * 音声圧縮のレベル（弱・中・強・最大）の定義。カスタムでは選んでいたレベルの設定を初期値として項目ごとに変更できる
  */
 
-export type AudioFormat = 'mp3' | 'aac' | 'opus';
+export type AudioFormat = 'mp3' | 'aac';
 
 export type AudioCompressSettings = {
 	format: AudioFormat;
