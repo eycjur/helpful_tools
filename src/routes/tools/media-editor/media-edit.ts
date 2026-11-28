@@ -14,18 +14,9 @@ export const RNNOISE_MODEL = 'rnnoise.rnnn';
 
 export const NOISE_METHODS: Record<NoiseMethod, { label: string; note: string }> = {
 	none: { label: 'なし', note: 'ノイズ軽減をしない' },
-	fft: {
-		label: '一定のノイズを減らす',
-		note: 'エアコン・ファン・サーッという音など、ずっと鳴っている音に向く'
-	},
-	rnnoise: {
-		label: '話し声を聞き取りやすくする（RNNoise）',
-		note: '会議や講義の録音向け。キーボードの音や周りの雑音も減らすが、音楽には向かない'
-	},
-	both: {
-		label: '両方（一定のノイズを減らしてから話し声を聞き取りやすくする）',
-		note: 'エアコンなどの音が大きい録音の話し声向け。処理は少し重く、音楽には向かない'
-	}
+	fft: { label: '定常ノイズ', note: 'エアコン・ファン・サーッという音など、鳴り続ける音を減らす' },
+	rnnoise: { label: '話し声', note: '話し声を聞き取りやすくする（RNNoise）。音楽には向かない' },
+	both: { label: '両方', note: '定常ノイズを減らしてから話し声を聞き取りやすくする。少し重い' }
 };
 
 /** RNNoise のモデルが必要な方式か */
