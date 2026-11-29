@@ -959,7 +959,7 @@
 				全体の音量を揃える
 			</label>
 			{#if hasVideo}
-				<p class="max-w-md flex-1 text-xs text-gray-600">
+				<p class="max-w-md min-w-56 flex-1 text-xs text-gray-600">
 					区間が1つで素材の先頭から始まり、元の映像をそのまま入れられる形式なら映像は再エンコードしません。それ以外は再エンコードするため、動画の長さの数倍の時間がかかることがあります。大きさとフレームレートは最初の区間に揃えます。
 				</p>
 			{/if}

@@ -4,9 +4,22 @@
 	import { page } from '$app/stores';
 	import Sidebar from '$lib/components/Sidebar.svelte';
 	import Icon from '@iconify/svelte';
+	import { onMount, tick } from 'svelte';
+
+	const COLLAPSED_KEY = 'helpful_tools_sidebar_collapsed';
 
 	let sidebarOpen = false;
+	let sidebarCollapsed = false;
 	let menuButton: HTMLButtonElement;
+	let showSidebarButton: HTMLButtonElement;
+	let mounted = false;
+
+	onMount(() => {
+		sidebarCollapsed = localStorage.getItem(COLLAPSED_KEY) === 'true';
+		mounted = true;
+	});
+
+	$: if (mounted) localStorage.setItem(COLLAPSED_KEY, String(sidebarCollapsed));
 
 	$: isTopPage = $page.route.id === '/';
 
@@ -18,7 +31,12 @@
 <div class="flex h-screen">
 	<!-- Sidebar（トップページでは非表示） -->
 	{#if !isTopPage}
-		<Sidebar bind:isOpen={sidebarOpen} onDismiss={() => menuButton?.focus()} />
+		<Sidebar
+			bind:isOpen={sidebarOpen}
+			bind:collapsed={sidebarCollapsed}
+			onDismiss={() => menuButton?.focus()}
+			onCollapse={() => tick().then(() => showSidebarButton?.focus())}
+		/>
 	{/if}
 
 	<!-- Main Content -->
@@ -53,6 +71,17 @@
 		</header>
 
 		<main class="flex-1 overflow-y-auto p-4 lg:p-6">
+			{#if !isTopPage && sidebarCollapsed}
+				<button
+					bind:this={showSidebarButton}
+					on:click={() => (sidebarCollapsed = false)}
+					aria-controls="tool-sidebar"
+					class="mb-2 hidden items-center gap-1 rounded px-2 py-1 text-sm text-gray-600 hover:bg-gray-100 lg:inline-flex"
+					title="サイドバーを表示"
+				>
+					<Icon icon="mdi:chevron-double-right" class="h-5 w-5" />サイドバーを表示
+				</button>
+			{/if}
 			<slot />
 		</main>
 

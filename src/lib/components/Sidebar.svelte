@@ -3,11 +3,21 @@
 	import { base } from '$app/paths';
 	import { page } from '$app/stores';
 	import Icon from '@iconify/svelte';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 
-	let { isOpen = $bindable(false), onDismiss }: { isOpen?: boolean; onDismiss: () => void } =
-		$props();
+	let {
+		isOpen = $bindable(false),
+		collapsed = $bindable(false),
+		onDismiss,
+		onCollapse
+	}: {
+		isOpen?: boolean;
+		// 幅が広いときに隠しているか（幅が狭いときは isOpen で開閉する）
+		collapsed?: boolean;
+		onDismiss: () => void;
+		onCollapse: () => void;
+	} = $props();
 
 	function dismiss() {
 		isOpen = false;
@@ -60,7 +70,10 @@
 				!target.isContentEditable
 			) {
 				event.preventDefault();
-				if (searchInput && getComputedStyle(searchInput).visibility === 'hidden') {
+				if (collapsed && window.matchMedia('(min-width: 64rem)').matches) {
+					collapsed = false;
+					tick().then(() => searchInput?.focus());
+				} else if (searchInput && getComputedStyle(searchInput).visibility === 'hidden') {
 					isOpen = true;
 				} else {
 					searchInput?.focus();
@@ -122,7 +135,9 @@
 		? 'w-52'
 		: sidebarSize === 'normal'
 			? 'w-64'
-			: 'w-72'} {isOpen ? 'translate-x-0' : 'invisible -translate-x-full lg:visible'}"
+			: 'w-72'} {isOpen ? 'translate-x-0' : 'invisible -translate-x-full lg:visible'} {collapsed
+		? 'lg:hidden'
+		: ''}"
 >
 	<div class="flex h-full flex-col">
 		<!-- Header -->
@@ -160,6 +175,17 @@
 					aria-label="サイドバーを閉じる"
 				>
 					<Icon icon="mdi:close" class="h-6 w-6" />
+				</button>
+				<button
+					class="hidden rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-700 lg:block"
+					onclick={() => {
+						collapsed = true;
+						onCollapse();
+					}}
+					aria-label="サイドバーを隠す"
+					title="サイドバーを隠す"
+				>
+					<Icon icon="mdi:chevron-double-left" class="h-5 w-5" />
 				</button>
 			</div>
 
