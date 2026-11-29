@@ -26,7 +26,7 @@ it('圧縮中の追加は断り、終わってから追加したファイルも�
 	// jsdom の Blob には arrayBuffer() がないため、ZIP にまとめられるよう付ける
 	const small = (type?: string) => {
 		const blob = new Blob(['small'], { type });
-		blob.arrayBuffer = async () => new TextEncoder().encode('small').buffer;
+		blob.arrayBuffer = async () => new TextEncoder().encode('small').buffer as ArrayBuffer;
 		return blob;
 	};
 	let finishFirst: () => void = () => {};
