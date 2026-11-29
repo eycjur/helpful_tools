@@ -625,6 +625,7 @@
 				reencodedVideo: done.reencodedVideo
 			};
 			progress = 100;
+			download();
 		} catch (err) {
 			if (lifecycle.signal.aborted) return;
 			errorMessage = cancelled

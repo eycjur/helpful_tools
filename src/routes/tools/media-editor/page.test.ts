@@ -155,8 +155,12 @@ it('素材を読み込んでシーケンスに並べ、素材ごとのノイズ�
 	await fireEvent.click(screen.getAllByRole('button', { name: '一時停止' })[1]);
 	expect(screen.getByRole('button', { name: '再生' })).toBeTruthy();
 
+	const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 	await fireEvent.click(screen.getByRole('button', { name: '書き出す' }));
 	await screen.findByRole('button', { name: 'ダウンロード' });
+	// 書き出したら自動でダウンロードする
+	expect(anchorClick).toHaveBeenCalledTimes(1);
+	expect((anchorClick.mock.contexts[0] as HTMLAnchorElement).download).toBe('a_edited.wav');
 	const args = exportExec.mock.calls[0][0] as string[];
 	expect(args).toEqual(
 		expect.arrayContaining(['-i', '/m0/source.wav', '-i', '/m1/source.wav', 'output.wav'])
