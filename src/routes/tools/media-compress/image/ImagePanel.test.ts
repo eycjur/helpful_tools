@@ -23,12 +23,25 @@ it('圧縮中の追加は断り、終わってから追加したファイルも�
 		fillRect: vi.fn(),
 		drawImage: vi.fn()
 	} as unknown as CanvasRenderingContext2D);
+	// jsdom の Blob には arrayBuffer() がないため、ZIP にまとめられるよう付ける
+	const small = (type?: string) => {
+		const blob = new Blob(['small'], { type });
+		blob.arrayBuffer = async () => new TextEncoder().encode('small').buffer;
+		return blob;
+	};
 	let finishFirst: () => void = () => {};
 	const toBlob = vi
 		.spyOn(HTMLCanvasElement.prototype, 'toBlob')
-		.mockImplementation((callback, type) => callback(new Blob(['small'], { type })));
+		.mockImplementation((callback, type) => callback(small(type)));
 	toBlob.mockImplementationOnce((callback, type) => {
-		finishFirst = () => callback(new Blob(['small'], { type }));
+		finishFirst = () => callback(small(type));
+	});
+
+	const downloads: string[] = [];
+	vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+		this: HTMLAnchorElement
+	) {
+		downloads.push(this.download);
 	});
 
 	const { container } = render(Page);
@@ -44,6 +57,8 @@ it('圧縮中の追加は断り、終わってから追加したファイルも�
 	await waitFor(() =>
 		expect(screen.getAllByRole('button', { name: 'ダウンロード' })).toHaveLength(1)
 	);
+	// 1枚なら、終わったらそのファイルを自動でダウンロードする
+	expect(downloads).toEqual(['a_compressed.jpg']);
 
 	await fireEvent.change(input, { target: { files: [image('b.jpg')] } });
 	expect(screen.queryByRole('status')).toBeNull();
@@ -52,5 +67,8 @@ it('圧縮中の追加は断り、終わってから追加したファイルも�
 		expect(screen.getAllByRole('button', { name: 'ダウンロード' })).toHaveLength(2)
 	);
 	expect(screen.getByRole('button', { name: /まとめてダウンロード/ })).toBeTruthy();
+	// 複数なら、終わったらZIPで自動ダウンロードする
+	await waitFor(() => expect(downloads).toHaveLength(2));
+	expect(downloads[1]).toBe('images_compressed.zip');
 	expect(screen.getByText(/合計 1.95 KB → 10 B/)).toBeTruthy();
 });

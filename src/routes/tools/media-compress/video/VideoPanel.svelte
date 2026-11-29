@@ -239,6 +239,7 @@
 				bitrate: duration > 0 ? Math.round((blob.size * 8) / duration) : 0
 			};
 			compressionProgress = 100;
+			downloadCompressed();
 		} catch (error) {
 			if (!controller.signal.aborted) {
 				alert('圧縮に失敗しました: ' + (error instanceof Error ? error.message : String(error)));

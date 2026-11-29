@@ -215,6 +215,7 @@
 
 			conversionProgress = 100;
 			progressMessage = '完了しました';
+			downloadReversed();
 		} catch (error) {
 			if (lifecycle.signal.aborted) return;
 			console.error('Reverse conversion error:', error);

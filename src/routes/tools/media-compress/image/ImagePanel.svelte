@@ -77,6 +77,9 @@
 			done++;
 		}
 		isCompressing = false;
+		// 終わったら、1枚ならそのまま、複数ならZIPでダウンロードする
+		if (finished.length === 1) save(finished[0].url!, finished[0].result!.name);
+		else if (finished.length > 1) await downloadZip();
 	}
 
 	function remove(id: number) {

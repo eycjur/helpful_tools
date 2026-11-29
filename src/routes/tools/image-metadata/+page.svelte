@@ -340,6 +340,7 @@
 			if (processId !== myId) return;
 			cleanedBlob = blob;
 			cleanedMode = mode;
+			downloadCleanedFile();
 			// 削除後の画像でC2PAを再確認
 			const suffix = mode === 'c2pa' ? 'no_c2pa' : 'no_meta';
 			const name = getCleanFileName(file.name, suffix, blob.type);

@@ -44,17 +44,20 @@ it('音声を選ぶと音声の設定に切り替わり、圧縮結果を保存�
 	});
 	const button = await screen.findByRole<HTMLButtonElement>('button', { name: '音声を圧縮' });
 	await waitFor(() => expect(button.disabled).toBe(false));
-	await fireEvent.click(button);
-
-	const download = await screen.findByRole('button', { name: 'ダウンロード' });
-	expect(exec).toHaveBeenCalledWith(expect.arrayContaining(['-c:a', 'libmp3lame', '-b:a', '128k']));
-	expect(screen.getByText(/98.0% 削減/)).toBeTruthy();
 	let downloadedName = '';
 	vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
 		this: HTMLAnchorElement
 	) {
 		downloadedName = this.download;
 	});
+	await fireEvent.click(button);
+
+	const download = await screen.findByRole('button', { name: 'ダウンロード' });
+	expect(exec).toHaveBeenCalledWith(expect.arrayContaining(['-c:a', 'libmp3lame', '-b:a', '128k']));
+	expect(screen.getByText(/98.0% 削減/)).toBeTruthy();
+	// 圧縮が終わったら自動でダウンロードし、ボタンからもう一度保存できる
+	expect(downloadedName).toBe('rec_compressed.mp3');
+	downloadedName = '';
 	await fireEvent.click(download);
 	expect(downloadedName).toBe('rec_compressed.mp3');
 

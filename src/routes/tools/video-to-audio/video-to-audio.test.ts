@@ -42,15 +42,18 @@ it('preserves the encoded format and recovers after a failed re-encode', async (
 	await fireEvent.change(input, { target: { files: [video] } });
 	const extract = screen.getByRole<HTMLButtonElement>('button', { name: '音声を抽出' });
 	await waitFor(() => expect(extract.disabled).toBe(false));
-	await fireEvent.click(extract);
-	const download = await screen.findByRole('button', { name: 'ダウンロード' });
-	await fireEvent.change(screen.getByLabelText('出力形式'), { target: { value: 'aac' } });
 	let downloadedName = '';
 	vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
 		this: HTMLAnchorElement
 	) {
 		downloadedName = this.download;
 	});
+	await fireEvent.click(extract);
+	const download = await screen.findByRole('button', { name: 'ダウンロード' });
+	// 抽出が終わったら自動でダウンロードする
+	expect(downloadedName).toBe('video.mp3');
+	downloadedName = '';
+	await fireEvent.change(screen.getByLabelText('出力形式'), { target: { value: 'aac' } });
 	await fireEvent.click(download);
 	expect(downloadedName).toBe('video.mp3');
 

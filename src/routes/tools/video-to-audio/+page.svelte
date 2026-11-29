@@ -247,6 +247,7 @@
 			convertedAudioUrl = URL.createObjectURL(blob);
 
 			conversionProgress = 100;
+			downloadAudio();
 			progressMessage = '変換が完了しました！';
 		} catch (error) {
 			if (lifecycle.signal.aborted) return;

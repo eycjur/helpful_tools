@@ -115,6 +115,7 @@
 			resultUrl = URL.createObjectURL(
 				new Blob([new Uint8Array(done.result.bytes)], { type: 'application/pdf' })
 			);
+			download();
 		} catch (err) {
 			if (!(err instanceof CancelledError)) errorMessage = errorText('圧縮に失敗しました: ', err);
 		} finally {
