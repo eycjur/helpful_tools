@@ -41,7 +41,7 @@
 
 	<!-- Main Content -->
 	<div class="flex min-w-0 flex-1 flex-col">
-		<header class="bg-gray-100 p-4 lg:hidden">
+		<header class="border-b border-gray-200 bg-white p-4 lg:hidden">
 			<nav class="flex items-center justify-between">
 				{#if !isTopPage}
 					<button
@@ -49,7 +49,7 @@
 						on:click={toggleSidebar}
 						aria-expanded={sidebarOpen}
 						aria-controls="tool-sidebar"
-						class="rounded p-2 hover:bg-gray-200"
+						class="rounded p-2 text-gray-600 hover:bg-gray-100"
 						aria-label="メニューを開く"
 					>
 						<Icon icon="mdi:menu" class="h-6 w-6" />
@@ -57,7 +57,9 @@
 				{:else}
 					<span></span>
 				{/if}
-				<a href={base || '/'} class="font-bold text-blue-500 hover:underline">困った時のツール集</a>
+				<a href={base || '/'} class="font-bold text-blue-600 hover:text-blue-700"
+					>困った時のツール集</a
+				>
 				<a
 					href="https://github.com/eycjur/helpful_tools"
 					target="_blank"
@@ -76,16 +78,19 @@
 					bind:this={showSidebarButton}
 					on:click={() => (sidebarCollapsed = false)}
 					aria-controls="tool-sidebar"
-					class="mb-2 hidden items-center gap-1 rounded px-2 py-1 text-sm text-gray-600 hover:bg-gray-100 lg:inline-flex"
+					class="mb-2 hidden rounded p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-700 lg:inline-flex"
 					title="サイドバーを表示"
+					aria-label="サイドバーを表示"
 				>
-					<Icon icon="mdi:chevron-double-right" class="h-5 w-5" />サイドバーを表示
+					<Icon icon="mdi:menu" class="h-6 w-6" />
 				</button>
 			{/if}
 			<slot />
 		</main>
 
-		<footer class="border-t border-gray-200 bg-white p-4">
+		<footer
+			class="flex min-h-14 items-center justify-center border-t border-gray-200 bg-white px-4 py-2"
+		>
 			<div class="flex flex-col items-center justify-center gap-1 sm:flex-row sm:gap-3">
 				<span class="text-sm text-gray-600"
 					>&copy; {new Date().getFullYear()} 困った時のツール集</span

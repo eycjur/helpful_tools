@@ -1,13 +1,12 @@
 <script lang="ts">
-	import { tools } from '$lib/data/tools';
+	import { categories, groupByCategory, tools } from '$lib/data/tools';
 	import { base } from '$app/paths';
 	import Icon from '@iconify/svelte';
 	import { onMount } from 'svelte';
-	import { SvelteMap } from 'svelte/reactivity';
+	import { MediaQuery } from 'svelte/reactivity';
 
 	let searchQuery = $state('');
 	let searchInput: HTMLInputElement;
-	let showDescription = $state(true);
 
 	// 検索フィルタリング機能
 	const filteredTools = $derived(
@@ -22,34 +21,28 @@
 	// カテゴリごとにツールをグループ化
 	const groupedTools = $derived(searchQuery ? null : groupByCategory(tools));
 
-	function groupByCategory(toolList: typeof tools) {
-		const groups = new SvelteMap<string, typeof tools>();
-		for (const tool of toolList) {
-			if (!groups.has(tool.category)) {
-				groups.set(tool.category, []);
-			}
-			groups.get(tool.category)!.push(tool);
-		}
-		return groups;
+	// 最初はカテゴリだけを出し、クリックで中のツールを開く（開くのは1つだけ）
+	let openCategory = $state<string>();
+
+	function toggleCategory(name: string) {
+		openCategory = openCategory === name ? undefined : name;
 	}
 
-	// カテゴリのアイコンマッピング
-	const categoryIcons: Record<string, string> = {
-		生成AI: 'mdi:robot',
-		'文字・テキスト処理': 'mdi:text-box',
-		データ変換: 'mdi:swap-horizontal',
-		'画像・メディア': 'mdi:image-multiple',
-		PDF操作: 'mdi:file-document-multiple',
-		QRコード: 'mdi:qrcode',
-		'開発・比較ツール': 'mdi:wrench',
-		'ネットワーク・情報': 'mdi:network'
-	};
+	// 開いたカテゴリのツールは、そのカードの行の直後に横幅いっぱいで出す。
+	// 行の終わりを求めるため、カードの格子（md で2段、xl で3段）と同じ条件で段数を調べる
+	const isMd = new MediaQuery('min-width: 48rem');
+	const isXl = new MediaQuery('min-width: 80rem');
+	const columns = $derived(isXl.current ? 3 : isMd.current ? 2 : 1);
+	const panelAfter = $derived.by(() => {
+		const open = groupedTools?.findIndex((g) => g.name === openCategory) ?? -1;
+		if (!groupedTools || open < 0) return -1;
+		return Math.min(Math.floor(open / columns) * columns + columns - 1, groupedTools.length - 1);
+	});
+	const openGroup = $derived(groupedTools?.find((g) => g.name === openCategory));
+
+	const categoryColor = (name: string) => categories.find((c) => c.name === name)?.color.text;
 
 	onMount(() => {
-		const saved = localStorage.getItem('helpful_tools_show_description');
-		// 未保存時はデフォルト「あり」
-		showDescription = saved === 'false' ? false : true;
-
 		function handleKeydown(event: KeyboardEvent) {
 			// '/'キーが押されたとき、検索入力にフォーカスしてデフォルトの動作を防ぐ
 			if (event.key === '/' && event.target !== searchInput) {
@@ -64,12 +57,6 @@
 			window.removeEventListener('keydown', handleKeydown);
 		};
 	});
-
-	$effect(() => {
-		if (typeof localStorage !== 'undefined') {
-			localStorage.setItem('helpful_tools_show_description', String(showDescription));
-		}
-	});
 </script>
 
 <svelte:head>
@@ -83,7 +70,7 @@
 <section class="mx-auto max-w-7xl">
 	<!-- タイトル・検索・説明切替は元の幅感 -->
 	<div class="mx-auto max-w-3xl">
-		<h1 class="mb-4 text-center text-2xl font-bold">便利ツール一覧</h1>
+		<h1 class="mb-4 text-center text-2xl font-bold">困った時のツール集</h1>
 
 		<!-- 検索窓 -->
 		<div class="mb-4">
@@ -110,24 +97,9 @@
 				{/if}
 			</div>
 
-			<!-- 検索結果件数表示・説明表示切替 -->
-			<div class="mt-1 flex items-center justify-between gap-2">
-				{#if searchQuery}
-					<p class="text-xs text-gray-600">
-						{filteredTools.length}件のツールが見つかりました
-					</p>
-				{:else}
-					<span></span>
-				{/if}
-				<label class="flex cursor-pointer items-center gap-1.5 text-xs text-gray-600">
-					<input
-						type="checkbox"
-						bind:checked={showDescription}
-						class="h-3 w-3 rounded border-gray-300"
-					/>
-					説明を表示
-				</label>
-			</div>
+			{#if searchQuery}
+				<p class="mt-1 text-xs text-gray-600">{filteredTools.length}件のツールが見つかりました</p>
+			{/if}
 		</div>
 	</div>
 
@@ -141,13 +113,11 @@
 						href="{base}/tools/{tool.name}"
 						class="block rounded-lg border border-gray-200 bg-white p-3 shadow-sm transition-shadow duration-200 hover:border-blue-300 hover:shadow-md"
 					>
-						<div class="{showDescription ? 'mb-1.5' : ''} flex items-center">
-							<Icon icon={tool.icon} class="mr-2 h-5 w-5" />
-							<h2 class="text-base font-semibold text-gray-800">{tool.nameJa}</h2>
+						<div class="mb-1.5 flex items-center">
+							<Icon icon={tool.icon} class="mr-2 h-5 w-5 shrink-0 {categoryColor(tool.category)}" />
+							<h2 class="text-base font-semibold text-gray-900">{tool.nameJa}</h2>
 						</div>
-						{#if showDescription}
-							<p class="text-sm text-gray-600">{tool.description}</p>
-						{/if}
+						<p class="text-sm text-gray-600">{tool.description}</p>
 					</a>
 				{/each}
 			</div>
@@ -173,32 +143,64 @@
 	{:else}
 		<!-- カテゴリ別表示 -->
 		{#if groupedTools}
-			<div class="space-y-4">
-				{#each [...groupedTools.entries()] as [category, categoryTools] (category)}
-					<section>
-						<div class="mb-2 flex items-center">
-							{#if categoryIcons[category]}
-								<Icon icon={categoryIcons[category]} class="mr-2 h-5 w-5 text-blue-600" />
-							{/if}
-							<h2 class="text-base font-semibold text-gray-800">{category}</h2>
-						</div>
-						<div class="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-							{#each categoryTools as tool (tool.name)}
+			<div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+				{#each groupedTools as group, i (group.name)}
+					{@const expanded = openCategory === group.name}
+					<section
+						class="rounded-lg border bg-white shadow-sm transition-colors {expanded
+							? 'border-blue-300 ring-1 ring-blue-200'
+							: 'border-gray-200'}"
+					>
+						<h2>
+							<button
+								type="button"
+								onclick={() => toggleCategory(group.name)}
+								aria-expanded={expanded}
+								aria-controls={expanded ? 'home-category-panel' : undefined}
+								class="flex h-full w-full items-center gap-3 rounded-lg p-3 text-left transition-colors hover:bg-gray-50"
+							>
+								<span class="shrink-0 rounded-md p-1.5 {group.color.tile}">
+									<Icon icon={group.icon} class="h-5 w-5" />
+								</span>
+								<span class="min-w-0 flex-1">
+									<span class="flex items-baseline gap-2">
+										<span class="text-base font-semibold text-gray-900">{group.name}</span>
+										<span class="text-xs text-gray-400">{group.tools.length}</span>
+									</span>
+									<span class="block truncate text-xs text-gray-500">
+										{group.tools.map((t) => t.nameJa).join('、')}
+									</span>
+								</span>
+								<Icon
+									icon="mdi:chevron-down"
+									class="h-5 w-5 shrink-0 text-gray-400 transition-transform {expanded
+										? 'rotate-180'
+										: ''}"
+								/>
+							</button>
+						</h2>
+					</section>
+					{#if i === panelAfter && openGroup}
+						<div
+							id="home-category-panel"
+							role="region"
+							aria-label={openGroup.name}
+							class="col-span-full grid grid-cols-1 gap-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3 sm:grid-cols-2 lg:grid-cols-3"
+						>
+							{#each openGroup.tools as tool (tool.name)}
 								<a
 									href="{base}/tools/{tool.name}"
-									class="block rounded-lg border border-gray-200 bg-white p-3 shadow-sm transition-shadow duration-200 hover:border-blue-300 hover:shadow-md"
+									class="block rounded-lg border border-gray-200 bg-white p-3 transition-shadow duration-200 hover:border-blue-300 hover:shadow-md"
 								>
-									<div class="{showDescription ? 'mb-1' : ''} flex items-center">
-										<Icon icon={tool.icon} class="mr-2 h-5 w-5" />
-										<h3 class="text-sm font-medium text-gray-800">{tool.nameJa}</h3>
+									<div class="mb-1 flex items-center">
+										<Icon icon={tool.icon} class="mr-2 h-5 w-5 shrink-0 {openGroup.color.text}" />
+										<h3 class="text-sm font-medium text-gray-900">{tool.nameJa}</h3>
 									</div>
-									{#if showDescription}
-										<p class="text-xs text-gray-600">{tool.description}</p>
-									{/if}
+									<p class="text-xs text-gray-600">{tool.description}</p>
 								</a>
 							{/each}
 						</div>
-					</section>
+					{/if}
 				{/each}
 			</div>
 		{/if}

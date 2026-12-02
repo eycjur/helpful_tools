@@ -3,6 +3,8 @@
 @import '@fontsource/noto-sans-jp';
 @import '@fontsource/noto-serif-jp';
 @plugin '@tailwindcss/typography';
+/* tools.ts のカテゴリの色（src/lib/data/ は .gitignore に当たり自動では走査されない） */
+@source './lib/data';
 
 :root {
 	--font-body:
