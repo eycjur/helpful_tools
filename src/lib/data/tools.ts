@@ -198,6 +198,13 @@ export const tools: Tool[] = [
 		category: '画像・動画・音声'
 	},
 	{
+		nameJa: '画像サイズ変更',
+		name: 'image-resize',
+		description: '縦横比を固定して、または幅と高さを自由に指定して画像の大きさを変更します',
+		icon: 'mdi:resize',
+		category: '画像・動画・音声'
+	},
+	{
 		nameJa: 'メディア圧縮（画像・動画・音声）',
 		name: 'media-compress',
 		description: '画像・動画・音声のファイルサイズを圧縮レベルを選んで削減します',
