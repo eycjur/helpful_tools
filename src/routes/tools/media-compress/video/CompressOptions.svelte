@@ -8,15 +8,13 @@
 		disabled = false
 	}: { level: LevelKey | 'custom'; custom: VideoCompressSettings; disabled?: boolean } = $props();
 
-	const RESOLUTION_OPTIONS: { value: number | null; label: string }[] = [
-		{ value: null, label: '縮小しない' },
-		{ value: 2160, label: '2160p（4K）' },
-		{ value: 1440, label: '1440p' },
-		{ value: 1080, label: '1080p（フルHD）' },
-		{ value: 720, label: '720p（HD）' },
-		{ value: 480, label: '480p' },
-		{ value: 360, label: '360p' },
-		{ value: 240, label: '240p' }
+	const SCALE_OPTIONS = [
+		{ value: 1, label: '縮小しない' },
+		{ value: 0.75, label: '75%' },
+		{ value: 0.5, label: '50%' },
+		{ value: 0.33, label: '33%' },
+		{ value: 0.25, label: '25%' },
+		{ value: 0.2, label: '20%' }
 	];
 	const VIDEO_BITRATE_OPTIONS = [
 		{ value: 8_000_000, label: '8 Mbps' },
@@ -51,13 +49,13 @@
 		class="mt-3 flex flex-wrap gap-4 rounded border border-gray-200 bg-gray-50 p-3"
 	>
 		<div>
-			<label for="max-short-edge" class="mb-1 block text-xs text-gray-600">解像度の上限</label>
+			<label for="video-scale" class="mb-1 block text-xs text-gray-600">倍率（縦横）</label>
 			<select
-				id="max-short-edge"
-				bind:value={custom.maxShortEdge}
+				id="video-scale"
+				bind:value={custom.scale}
 				class="rounded border border-gray-300 bg-white px-2 py-1 text-sm"
 			>
-				{#each RESOLUTION_OPTIONS as o (o.value)}
+				{#each SCALE_OPTIONS as o (o.value)}
 					<option value={o.value}>{o.label}</option>
 				{/each}
 			</select>
@@ -86,8 +84,5 @@
 				{/each}
 			</select>
 		</div>
-		<p class="w-full text-xs text-gray-600">
-			解像度は短辺の画素数です（縦長の動画でも720pは短辺720px）。元の動画より大きくはしません。
-		</p>
 	</fieldset>
 {/if}

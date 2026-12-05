@@ -6,8 +6,8 @@
 export type OutputFormat = 'original' | 'jpeg' | 'webp' | 'avif';
 
 export type ImageCompressSettings = {
-	/** 長辺の上限（px）。null なら縮小しない */
-	maxLongEdge: number | null;
+	/** 元の縦横に掛ける倍率（1 なら縮小しない） */
+	scale: number;
 	/** JPEG/WebP の品質（0〜1）。PNG には効かない */
 	quality: number;
 	format: OutputFormat;
@@ -20,23 +20,23 @@ type Level = { label: string; note: string; settings: ImageCompressSettings };
 export const LEVELS: Record<LevelKey, Level> = {
 	low: {
 		label: '弱',
-		note: '長辺2560px・品質0.85。画質を優先',
-		settings: { maxLongEdge: 2560, quality: 0.85, format: 'original' }
+		note: '元の大きさのまま・品質0.85。画質を優先',
+		settings: { scale: 1, quality: 0.85, format: 'original' }
 	},
 	medium: {
 		label: '中（推奨）',
-		note: '長辺1920px・品質0.75。画面で見る・共有する用途向け',
-		settings: { maxLongEdge: 1920, quality: 0.75, format: 'original' }
+		note: '縦横を元の50%・品質0.75。画面で見る・共有する用途向け',
+		settings: { scale: 0.5, quality: 0.75, format: 'original' }
 	},
 	high: {
 		label: '強',
-		note: '長辺1280px・品質0.6。メール添付・Web掲載向け',
-		settings: { maxLongEdge: 1280, quality: 0.6, format: 'original' }
+		note: '縦横を元の33%・品質0.6。メール添付・Web掲載向け',
+		settings: { scale: 0.33, quality: 0.6, format: 'original' }
 	},
 	max: {
 		label: '最大',
-		note: '長辺1024px・品質0.45。とにかく小さくしたい場合。粗さが目立つことがあります',
-		settings: { maxLongEdge: 1024, quality: 0.45, format: 'original' }
+		note: '縦横を元の20%・品質0.45。とにかく小さくしたい場合。粗さが目立つことがあります',
+		settings: { scale: 0.2, quality: 0.45, format: 'original' }
 	}
 };
 
@@ -57,6 +57,6 @@ export function resolveSettings(
 	return {
 		...custom,
 		quality: Number(custom.quality),
-		maxLongEdge: custom.maxLongEdge === null ? null : Number(custom.maxLongEdge)
+		scale: Number(custom.scale)
 	};
 }

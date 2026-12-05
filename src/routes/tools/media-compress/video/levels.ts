@@ -4,8 +4,8 @@
  */
 
 export type VideoCompressSettings = {
-	/** 短辺の上限（px、720 なら 720p）。null なら縮小しない */
-	maxShortEdge: number | null;
+	/** 元の縦横に掛ける倍率（1 なら縮小しない） */
+	scale: number;
 	videoBitsPerSecond: number;
 	audioBitsPerSecond: number;
 };
@@ -17,23 +17,23 @@ type Level = { label: string; note: string; settings: VideoCompressSettings };
 export const LEVELS: Record<LevelKey, Level> = {
 	low: {
 		label: '弱',
-		note: '1080p・映像4 Mbps・音声128 kbps。画質を優先',
-		settings: { maxShortEdge: 1080, videoBitsPerSecond: 4_000_000, audioBitsPerSecond: 128_000 }
+		note: '元の大きさのまま・映像4 Mbps・音声128 kbps。画質を優先',
+		settings: { scale: 1, videoBitsPerSecond: 4_000_000, audioBitsPerSecond: 128_000 }
 	},
 	medium: {
 		label: '中（推奨）',
-		note: '720p・映像2 Mbps・音声128 kbps。画面で見る・共有する用途向け',
-		settings: { maxShortEdge: 720, videoBitsPerSecond: 2_000_000, audioBitsPerSecond: 128_000 }
+		note: '縦横を元の50%・映像2 Mbps・音声128 kbps。画面で見る・共有する用途向け',
+		settings: { scale: 0.5, videoBitsPerSecond: 2_000_000, audioBitsPerSecond: 128_000 }
 	},
 	high: {
 		label: '強',
-		note: '480p・映像1 Mbps・音声96 kbps。メール添付・チャット送信向け',
-		settings: { maxShortEdge: 480, videoBitsPerSecond: 1_000_000, audioBitsPerSecond: 96_000 }
+		note: '縦横を元の33%・映像1 Mbps・音声96 kbps。メール添付・チャット送信向け',
+		settings: { scale: 0.33, videoBitsPerSecond: 1_000_000, audioBitsPerSecond: 96_000 }
 	},
 	max: {
 		label: '最大',
-		note: '360p・映像500 kbps・音声64 kbps。とにかく小さくしたい場合。動きの多い場面は粗くなります',
-		settings: { maxShortEdge: 360, videoBitsPerSecond: 500_000, audioBitsPerSecond: 64_000 }
+		note: '縦横を元の20%・映像500 kbps・音声64 kbps。とにかく小さくしたい場合。動きの多い場面は粗くなります',
+		settings: { scale: 0.2, videoBitsPerSecond: 500_000, audioBitsPerSecond: 64_000 }
 	}
 };
 
@@ -52,7 +52,7 @@ export function resolveSettings(
 	if (level !== 'custom') return LEVELS[level].settings;
 	// <select> の値は文字列になりうるため数値に揃える
 	return {
-		maxShortEdge: custom.maxShortEdge === null ? null : Number(custom.maxShortEdge),
+		scale: Number(custom.scale),
 		videoBitsPerSecond: Number(custom.videoBitsPerSecond),
 		audioBitsPerSecond: Number(custom.audioBitsPerSecond)
 	};

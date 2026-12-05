@@ -14,15 +14,13 @@
 		custom = $bindable()
 	}: { level: LevelKey | 'custom'; custom: ImageCompressSettings } = $props();
 
-	const LONG_EDGE_OPTIONS: { value: number | null; label: string }[] = [
-		{ value: null, label: '縮小しない' },
-		{ value: 3840, label: '3840px（4K）' },
-		{ value: 2560, label: '2560px' },
-		{ value: 1920, label: '1920px（フルHD）' },
-		{ value: 1280, label: '1280px' },
-		{ value: 1024, label: '1024px' },
-		{ value: 800, label: '800px' },
-		{ value: 640, label: '640px' }
+	const SCALE_OPTIONS = [
+		{ value: 1, label: '縮小しない' },
+		{ value: 0.75, label: '75%' },
+		{ value: 0.5, label: '50%' },
+		{ value: 0.33, label: '33%' },
+		{ value: 0.25, label: '25%' },
+		{ value: 0.2, label: '20%' }
 	];
 	const QUALITY_OPTIONS = [
 		{ value: 0.3, label: '0.3（最大圧縮）' },
@@ -58,13 +56,13 @@
 {#if level === 'custom'}
 	<div class="mt-3 flex flex-wrap gap-4 rounded border border-gray-200 bg-gray-50 p-3">
 		<div>
-			<label for="max-long-edge" class="mb-1 block text-xs text-gray-600">長辺の上限</label>
+			<label for="image-scale" class="mb-1 block text-xs text-gray-600">倍率（縦横）</label>
 			<select
-				id="max-long-edge"
-				bind:value={custom.maxLongEdge}
+				id="image-scale"
+				bind:value={custom.scale}
 				class="rounded border border-gray-300 bg-white px-2 py-1 text-sm"
 			>
-				{#each LONG_EDGE_OPTIONS as o (o.value)}
+				{#each SCALE_OPTIONS as o (o.value)}
 					<option value={o.value}>{o.label}</option>
 				{/each}
 			</select>

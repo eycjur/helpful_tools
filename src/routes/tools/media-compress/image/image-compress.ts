@@ -32,14 +32,13 @@ export function canEncodeAvif(): Promise<boolean> {
 	return avifEncodable;
 }
 
-/** 縦横比を保ち、長辺が上限以下になる大きさ（拡大はしない） */
-export function fitLongEdge(
+/** 縦横に倍率をかけた大きさ（拡大はしない。1px 未満にはしない） */
+export function scaleSize(
 	width: number,
 	height: number,
-	maxLongEdge: number | null
+	scale: number
 ): { width: number; height: number } {
-	if (maxLongEdge === null) return { width, height };
-	const scale = Math.min(1, maxLongEdge / Math.max(width, height));
+	if (scale >= 1) return { width, height };
 	return {
 		width: Math.max(1, Math.round(width * scale)),
 		height: Math.max(1, Math.round(height * scale))
@@ -87,7 +86,7 @@ export async function compressImage(
 	}
 	try {
 		const original = { width: bitmap.width, height: bitmap.height };
-		const output = fitLongEdge(original.width, original.height, settings.maxLongEdge);
+		const output = scaleSize(original.width, original.height, settings.scale);
 		const mime = outputMime(file.type, settings.format);
 		const canvas = document.createElement('canvas');
 		canvas.width = output.width;

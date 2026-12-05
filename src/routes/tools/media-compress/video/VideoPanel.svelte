@@ -2,7 +2,7 @@
 	import { formatVideoDuration } from '../../_shared/video-duration';
 	import Icon from '@iconify/svelte';
 	import { onMount, onDestroy } from 'svelte';
-	import { fitShortEdge } from './video-size';
+	import { scaleSize } from './video-size';
 	import { customFrom, resolveSettings, type LevelKey, type VideoCompressSettings } from './levels';
 	import CompressOptions from './CompressOptions.svelte';
 
@@ -125,7 +125,7 @@
 		if (!file || !video || !width || !height || isCompressing) return;
 
 		const { mimeType } = compressionSettings;
-		const { maxShortEdge, videoBitsPerSecond, audioBitsPerSecond } = settings;
+		const { scale, videoBitsPerSecond, audioBitsPerSecond } = settings;
 
 		const controller = new AbortController();
 		compression = controller;
@@ -140,11 +140,7 @@
 		let recorder: MediaRecorder | undefined;
 		let frame = 0;
 		try {
-			const { width: targetWidth, height: targetHeight } = fitShortEdge(
-				width,
-				height,
-				maxShortEdge
-			);
+			const { width: targetWidth, height: targetHeight } = scaleSize(width, height, scale);
 			const canvas = hiddenCanvas;
 			canvas.width = targetWidth;
 			canvas.height = targetHeight;
@@ -325,10 +321,10 @@
 			return 0;
 
 		// 解像度変更による影響を計算（アスペクト比を維持）
-		const { width: targetWidth, height: targetHeight } = fitShortEdge(
+		const { width: targetWidth, height: targetHeight } = scaleSize(
 			originalStats.width,
 			originalStats.height,
-			settings.maxShortEdge
+			settings.scale
 		);
 
 		const originalPixels = originalStats.width * originalStats.height;

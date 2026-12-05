@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { compressImage, fitLongEdge, outputMime, outputName, uniqueNames } from './image-compress';
+import { compressImage, scaleSize, outputMime, outputName, uniqueNames } from './image-compress';
 import { customFrom, LEVEL_KEYS, LEVELS, resolveSettings } from './levels';
 
 afterEach(() => {
@@ -8,21 +8,26 @@ afterEach(() => {
 });
 
 describe('LEVELS / customFrom / resolveSettings', () => {
-	it('レベルが上がるほど長辺の上限と品質が下がる', () => {
+	it('レベルが上がるほど縮小後の大きさと品質が下がる', () => {
 		const settings = LEVEL_KEYS.map((k) => LEVELS[k].settings);
 		for (let i = 1; i < settings.length; i++) {
-			expect(settings[i].maxLongEdge!).toBeLessThan(settings[i - 1].maxLongEdge!);
-			expect(settings[i].quality).toBeLessThan(settings[i - 1].quality);
+			const [prev, cur] = [settings[i - 1], settings[i]];
+			expect(cur.scale).toBeLessThan(prev.scale);
+			expect(cur.quality).toBeLessThan(prev.quality);
 		}
+	});
+
+	it('最大は縦横を元の20%にする', () => {
+		expect(scaleSize(4000, 3000, LEVELS.max.settings.scale)).toEqual({ width: 800, height: 600 });
 	});
 
 	it('カスタムで編集しても元のレベル定義を変えず、<select>の文字列を数値に揃える', () => {
 		const custom = customFrom('medium');
 		(custom as unknown as { quality: string }).quality = '0.3';
-		(custom as unknown as { maxLongEdge: string }).maxLongEdge = '800';
+		(custom as unknown as { scale: string }).scale = '0.5';
 		expect(LEVELS.medium.settings.quality).toBe(0.75);
 		expect(resolveSettings('custom', custom)).toEqual({
-			maxLongEdge: 800,
+			scale: 0.5,
 			quality: 0.3,
 			format: 'original'
 		});
@@ -40,13 +45,12 @@ describe('outputMime', () => {
 	});
 });
 
-describe('fitLongEdge', () => {
-	it('縦横どちらが長くても長辺を上限に合わせ、拡大はしない', () => {
-		expect(fitLongEdge(4000, 3000, 1920)).toEqual({ width: 1920, height: 1440 });
-		expect(fitLongEdge(3000, 4000, 1920)).toEqual({ width: 1440, height: 1920 });
-		expect(fitLongEdge(800, 600, 1920)).toEqual({ width: 800, height: 600 });
-		expect(fitLongEdge(4000, 3000, null)).toEqual({ width: 4000, height: 3000 });
-		expect(fitLongEdge(10000, 1, 100)).toEqual({ width: 100, height: 1 });
+describe('scaleSize', () => {
+	it('縦横に倍率をかけ、拡大はせず、1px未満にはしない', () => {
+		expect(scaleSize(4000, 3000, 0.5)).toEqual({ width: 2000, height: 1500 });
+		expect(scaleSize(3000, 4000, 0.33)).toEqual({ width: 990, height: 1320 });
+		expect(scaleSize(800, 600, 1)).toEqual({ width: 800, height: 600 });
+		expect(scaleSize(3, 3, 0.2)).toEqual({ width: 1, height: 1 });
 	});
 });
 
@@ -84,7 +88,7 @@ describe('compressImage', () => {
 		return { close, ctx, toBlob };
 	}
 
-	const settings = { maxLongEdge: 1000, quality: 0.6, format: 'jpeg' as const };
+	const settings = { scale: 0.25, quality: 0.6, format: 'jpeg' as const };
 
 	it('縮小して指定形式・品質で書き出し、JPEGは白で塗ってから描く', async () => {
 		const { close, ctx, toBlob } = stubCanvas(10);
